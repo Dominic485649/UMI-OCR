@@ -56,6 +56,7 @@ def runQml(engineAddImportPath, quitAfterMs=0, startupTrace=None):
     from umi_log import get_qt_message_handler, logger  # 日志
     from .utils import app_opengl  # 渲染器
     from .utils.portable_settings import PortableSettings
+    from .utils.ui_unlock import get_ui_unlock_state
 
     # ==================== 0. QT 日志重定向到 Umi 日志模块 ====================
     qInstallMessageHandler(get_qt_message_handler())
@@ -68,6 +69,10 @@ def runQml(engineAddImportPath, quitAfterMs=0, startupTrace=None):
     QQuickStyle.setStyle("Basic")
     # 初始化渲染器
     app_opengl.initOpengl()
+
+    # 自定义资源 scheme 与 WebEngineQuick 必须先于 QApplication 初始化。
+    from .document.markdown_preview import initialize_preview, MarkdownPreviewConnector
+    initialize_preview()
 
     # ==================== 2. 启动qt ====================
     if startupTrace is not None:
@@ -106,6 +111,7 @@ def runQml(engineAddImportPath, quitAfterMs=0, startupTrace=None):
         startupTrace.detail("connectors-import", "end", outcome="ok")
         startupTrace.detail("connectors-register", "begin")
 
+    qmlRegisterType(MarkdownPreviewConnector, "MarkdownPreviewConnector", 1, 0, "MarkdownPreviewConnector")
     qmlRegisterType(TagPageConnector, "TagPageConnector", 1, 0, "TagPageConnector")
     qmlRegisterType(MissionConnector, "MissionConnector", 1, 0, "MissionConnector")
     qmlRegisterType(PubSubConnector, "PubSubConnector", 1, 0, "PubSubConnector")
@@ -146,8 +152,19 @@ def runQml(engineAddImportPath, quitAfterMs=0, startupTrace=None):
     from .utils.system_info import SystemInfo
     systemInfo = SystemInfo(qtApp, UmiAbout["app"], collectSystemInfo, startupTrace)
     rootContext.setContextProperty("UmiSystemInfo", systemInfo)
-    portableSettings = PortableSettings("./.settings", qtApp)
+    windows = sys.platform == "win32"
+    portableSettings = PortableSettings("./.settings", qtApp, ui_unlock=windows)
+    unlockState = get_ui_unlock_state(settings_unlocked=portableSettings.ui_unlock_active)
     rootContext.setContextProperty("UmiSettings", portableSettings)
+    rootContext.setContextProperty("UmiUiUnlock", {
+        "needsPrompt": windows and not unlockState.enabled,
+        "settingsFile": os.path.normpath(portableSettings.file_name()),
+    })
+    qtApp.applicationStateChanged.connect(
+        lambda state: portableSettings.check_ui_unlock_expiry()
+        if state == Qt.ApplicationState.ApplicationActive else None
+    )
+    qtApp.aboutToQuit.connect(portableSettings.sync)
     startupObserver = startupTrace.attach_qt(qtApp, engine) if startupTrace is not None else None
     from PySide6.QtCore import QResource
     merged_ui = os.path.isfile("ui.rcc")

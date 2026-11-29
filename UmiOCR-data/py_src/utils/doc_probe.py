@@ -86,7 +86,8 @@ def _read_records(stream, count):
                 if not isinstance(info["error"], str) or not info["error"] or len(info["error"]) > 1024:
                     raise ValueError("错误信息无效")
                 clean["error"] = info["error"]
-                clean["error_kind"] = "workererror" if info.get("error_kind") == "workererror" else "unreadable"
+                kind = info.get("error_kind")
+                clean["error_kind"] = kind if kind in ("filelimit", "workererror") else "unreadable"
             records.append(clean)
     except (KeyError, TypeError, ValueError, UnicodeError):
         return records, "文档读取子进程返回了无效数据。"

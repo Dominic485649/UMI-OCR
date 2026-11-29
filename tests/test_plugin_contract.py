@@ -10,7 +10,7 @@
 - 清单校验的每一类失败原因
 - 【发现阶段不导入插件 Python】这条关键性质
 - 一般旧版 PluginInfo 插件的零改动兼容
-- 应用 3.0 的三个已知旧实现：在 import / mountRuntime 前拒绝，3.x 更新可用
+- 3.2.0 精确拒绝退役后端、旧版或错误 WinML 声明；通用插件仍可注册
 - 能力惰性解析（用到才 import）
 - 冲突互斥、禁用、未知能力类型、健康检查
 - 插件页控制器可被注册并实例化（契约 v1 做不到）
@@ -277,7 +277,7 @@ def _makePlugin(root, pluginId, files, manifestData=None):
     return pluginDir
 
 
-def _checkMigrationCase(root, pluginId, version, expected, capType="ocr", hostApi=">=2.7,<3.0"):
+def _checkMigrationCase(root, pluginId, version, expected, capType="ocr", hostApi=">=2.7,<3.0", runtime=None):
     """Use a disk sentinel: even a failed import leaves evidence of execution."""
     sentinel = (
         "from pathlib import Path\n"
@@ -290,6 +290,8 @@ def _checkMigrationCase(root, pluginId, version, expected, capType="ocr", hostAp
         source = PLUGIN_V2
         data = _validManifest(pluginId)
         data.update(name="Migration test metadata", version=version, host_api=hostApi)
+        if runtime is not None:
+            data["runtime"] = runtime
         data["capabilities"][0]["type"] = capType
     pluginDir = _makePlugin(
         root, pluginId,
@@ -332,8 +334,8 @@ def _checkMigrationCase(root, pluginId, version, expected, capType="ocr", hostAp
                 if expected == "incompatible" and hostApi != ">=99.0":
                     message = state["message"]
                     check(
-                        pluginId in message and "3.0.0" in message and "技术迁移" in message,
-                        f"{label} 有明确技术迁移提示",
+                        "3.2.0" in message and "Windows ML" in message,
+                        f"{label} 有明确 WinML 迁移提示",
                     )
                 if version and expected in ("disabled", "incompatible"):
                     check(
@@ -341,7 +343,7 @@ def _checkMigrationCase(root, pluginId, version, expected, capType="ocr", hostAp
                         and state["capabilities"] == [capType],
                         f"{label} 清单 metadata 仍可显示",
                     )
-            check(summary["host"]["hostApiVersion"] == "2.8", f"{label} Host API 仍是 2.8")
+            check(summary["host"]["hostApiVersion"] == "2.10", f"{label} Host API 为 2.10")
     finally:
         for name in list(sys.modules):
             if name == pluginId or name.startswith(pluginId + "."):
@@ -350,31 +352,45 @@ def _checkMigrationCase(root, pluginId, version, expected, capType="ocr", hostAp
         PluginServices.reset()
 
 
-def test_app3_known_plugin_migration(tmp):
-    print("test_app3_known_plugin_migration")
-    knownIds = ("win32_PaddleOCRv6_CPU", "win32_PaddleOCRv6_CUDA", "win32_PaddleOCRVL_1_6")
-    check(
-        manifest_mod.KNOWN_PLUGIN_IDS_REQUIRING_3X == frozenset(knownIds),
-        "技术门禁仅含三个精确已知 id",
-    )
-    for index, pluginId in enumerate(knownIds):
+def test_app32_winml_cutover(tmp):
+    print("test_app32_winml_cutover")
+    cpu, cuda = "win32_PaddleOCRv6_CPU", "win32_PaddleOCRv6_CUDA"
+    pp, vl = "win32_PaddleOCRv6_WinML", "win32_PaddleOCRVL_1_6"
+    check(manifest_mod.RETIRED_PPOCR_IDS == {cpu, cuda}, "退役规则仅含准确的 CPU 和 CUDA ID")
+    for old in (cpu, cuda, vl):
+        # 历史门禁还可独立重现，但 3.2.0 不能仅凭旧规则允许挂载。
+        check(bool(manifest_mod.checkKnownPluginMigration(old, '2.99.99')), "历史 3.0 门禁拒绝 2.x")
+        check(not manifest_mod.checkKnownPluginMigration(old, '3.0.0'), "历史 3.0 门禁允许 3.x")
+    for pluginId in (cpu, cuda, pp, vl):
+        capability = "document" if pluginId == vl else "ocr"
         for case, version, expected in (
-            ("old", "2.8.1", "incompatible"),
-            ("old-high-minor", "2.99.99", "incompatible"),
-            ("legacy", None, "incompatible"),
-            ("new", "3.0.0", "ready"),
-            ("new-update", "3.2.1", "ready"),
-            ("invalidversion", "invalidversion", "incompatible"),
-            ("invalid-numeric", "3.not-a-version", "incompatible"),
-            ("missing-version", "", "invalid"),
-            ("disabled-old", "2.8.1", "disabled"),
+            ("old", "2.8.1", "incompatible"), ("legacy", None, "incompatible"),
+            ("precutover", "3.1.9", "incompatible"), ("renumbered", "3.2.0", "incompatible"),
+            ("invalid-numeric", "3.not-a-version", "incompatible"), ("missing-version", "", "invalid"),
+            ("disabled", "3.2.0", "disabled"),
         ):
-            _checkMigrationCase(tmp / f"{index}-{case}", pluginId, version, expected)
-    # Application version is not the host contract: new known plugins must still
-    # satisfy their host_api range rather than bypassing the generic checks.
-    _checkMigrationCase(
-        tmp / "new-host-incompatible", knownIds[1], "3.0.0", "incompatible", hostApi=">=99.0"
-    )
+            _checkMigrationCase(tmp / f"{pluginId}-{case}", pluginId, version, expected, capability)
+    for pluginId, profile, lock, worker, capability in (
+        (pp, "ocr_pipeline", "runtime.lock.json", "runtime/UmiOCR-WindowsMLWorker.exe", "ocr"),
+        (vl, "vl_pipeline", "winml-runtime.json", "worker.py", "document"),
+    ):
+        declared = {profile: "winml-ort-v1", "closure_lock": lock,
+                    "process_boundary": {"type": "separate-worker-stdio-ipc", "entry": worker}}
+        if pluginId == vl:
+            declared["winml_bundle_sha256"] = "a" * 64
+        for case, version, expected, runtime, hostApi in (
+            ("proper", "3.2.0", "ready", declared, ">=2.10,<3.0"),
+            ("forward", "3.2.1", "ready", declared, ">=2.10,<3.0"),
+            ("too-old", "3.1.9", "incompatible", declared, ">=2.10,<3.0"),
+            ("wrong-lock", "3.2.0", "incompatible", {**declared, "closure_lock": "legacy.json"}, ">=2.10,<3.0"),
+            ("wrong-worker", "3.2.0", "incompatible", {**declared, "process_boundary": {"type": "in-process"}}, ">=2.10,<3.0"),
+            ("old-vendor", "3.2.0", "incompatible", {**declared, "vendor_dirs": ["vendor"]}, ">=2.10,<3.0"),
+            ("bad-host", "3.2.0", "incompatible", declared, ">=99.0"),
+        ):
+            _checkMigrationCase(tmp / f"{pluginId}-{case}", pluginId, version, expected, capability, hostApi, runtime)
+        if pluginId == vl:
+            _checkMigrationCase(tmp / 'vl-bad-sha', vl, '3.2.0', 'incompatible', 'document',
+                                runtime={**declared, 'winml_bundle_sha256': 'bad'})
     for capType in ("ocr", "document"):
         _checkMigrationCase(
             tmp / f"third-party-{capType}", f"third_party_{capType}", "1.0.0", "ready", capType
@@ -688,7 +704,7 @@ def test_end_to_end(tmp):
         set(summary["capabilityTypes"]) >= {"ocr", "document"},
         "宿主上报支持的能力类型",
     )
-    check(host_api.HOST_API_VERSION == "2.8", "共享服务契约提升宿主 API 至 2.8")
+    check(host_api.HOST_API_VERSION == "2.10", "独立 worker 可声明共享运行时，旧的 2.x 范围保持兼容")
     PluginServices.reset()
 
 
@@ -699,7 +715,7 @@ def main():
         test_manifest_validation(tmp / "manifests")
         test_compatibility()
         test_nullable_scores()
-        test_app3_known_plugin_migration(tmp / "app3-migration")
+        test_app32_winml_cutover(tmp / "app32-winml-cutover")
         test_end_to_end(tmp)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)

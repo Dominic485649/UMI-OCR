@@ -4,6 +4,8 @@ import json
 import os
 import sys
 
+from .image_formats import DocumentFileBudgetError, check_document_file
+
 
 _MAX_REQUEST_BYTES = 2 * 1024 * 1024
 _MAX_DOCUMENTS = 16
@@ -24,6 +26,7 @@ def _probe(fitz, request, password):
         path = request["absolute_path"]
         if not isinstance(path, str) or not os.path.isabs(path):
             raise ValueError("只接受绝对文档路径")
+        check_document_file(path)
         with fitz.open(path) as doc:
             encrypted = bool(doc.needs_pass)
             authenticated = not encrypted or bool(doc.authenticate(password))
@@ -32,6 +35,8 @@ def _probe(fitz, request, password):
                 "is_encrypted": encrypted,
                 "is_authenticate": authenticated,
             }
+    except DocumentFileBudgetError as exc:
+        return _failure(str(exc), "filelimit")
     except Exception as exc:
         message = f"{type(exc).__name__}: {exc}"
         if password:

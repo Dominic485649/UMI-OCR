@@ -41,6 +41,12 @@ for relative, count, encrypted in [
             options = dict(encryption=fitz.PDF_ENCRYPT_AES_256,
                            user_pw=payload['password'], owner_pw=payload['password'] + ' owner')
         doc.save(str(root / relative), **options)
+with fitz.open() as doc:
+    doc.new_page().insert_text((35, 75), 'LARGE DESKTOP DOCUMENT 123')
+    xref = doc.get_new_xref()
+    doc.update_object(xref, '<<>>')
+    doc.update_stream(xref, b'U' * (65 * 1024**2), compress=False)
+    doc.save(str(root / '大文档.pdf'))
 """
 
 
@@ -109,6 +115,12 @@ def check_isolated_reads(doc_probe, files):
         ):
             plain = doc_probe.probe_document(files["plain"].name)
             assert plain == {"path": files["plain"].name, "page_count": 2, "is_encrypted": False, "is_authenticate": True}, plain
+            large = files["root"] / "大文档.pdf"
+            assert large.stat().st_size > 64 * 1024**2
+            bounded = list(doc_probe.probe_documents([large, files["root"] / "零字节.pdf", files["plain"]]))
+            assert bounded[0]["page_count"] == 1 and "error" not in bounded[0], bounded
+            assert bounded[1]["error_kind"] == "filelimit" and "1 GiB" in bounded[1]["error"], bounded
+            assert bounded[2]["page_count"] == 2 and "error" not in bounded[2], bounded
             for password, authenticated in (("", False), ("错误密码", False), (PASSWORD, True)):
                 info = doc_probe.probe_document(str(files["encrypted"]), password)
                 assert "error" not in info, info
@@ -129,6 +141,25 @@ def check_isolated_reads(doc_probe, files):
     assert not marker.exists(), "文档目录中的植入模块被加载"
     assert all(process.poll() is not None for process in processes), "有文档读取子进程残留"
     assert snapshots == {key: hashlib.sha256(files[key].read_bytes()).hexdigest() for key in snapshots}, "探测修改了原始文档"
+
+
+def check_file_limit():
+    from py_src.utils import _doc_probe_worker, image_formats
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    path = str(ROOT / 'size-fixture.pdf')
+    source = {'absolute_path': path}
+    fitz = MagicMock()
+    fitz.open.return_value.__enter__.return_value = SimpleNamespace(needs_pass=False, page_count=1)
+    assert image_formats.MAX_DOCUMENT_FILE_BYTES == 1073741824
+    with patch.object(Path, 'stat', return_value=SimpleNamespace(st_size=1073741824)):
+        assert _doc_probe_worker._probe(fitz, source, '')['page_count'] == 1
+    fitz.open.reset_mock()
+    with patch.object(Path, 'stat', return_value=SimpleNamespace(st_size=1073741825)):
+        info = _doc_probe_worker._probe(fitz, source, '')
+    assert info['error_kind'] == 'filelimit' and '1 GiB' in info['error']
+    fitz.open.assert_not_called()
 
 
 def check_worker_failures(doc_probe, files):
@@ -206,7 +237,7 @@ def check_zip_worker(source_root, files):
         with zipfile.ZipFile(archive, "w") as output:
             output.writestr("py_src/", b"")
             output.writestr("py_src/utils/", b"")
-            for name in ("__init__.py", "doc_probe.py", "_doc_probe_worker.py"):
+            for name in ("__init__.py", "doc_probe.py", "_doc_probe_worker.py", "image_formats.py"):
                 relative = "py_src/utils/" + name
                 source = source_root / "py_src" / "utils" / name
                 if source.is_file():
@@ -253,6 +284,7 @@ def main():
 
     assert_source(doc_probe, module_root)
     assert "fitz" not in sys.modules and "pymupdf" not in sys.modules
+    check_file_limit()
     with tempfile.TemporaryDirectory(prefix="umi-doc-probe-data-") as data_dir:
         files = create_documents(data_root, Path(data_dir) / "文档 空格")
         check_isolated_reads(doc_probe, files)

@@ -27,7 +27,9 @@ from pathlib import Path
 # GPU 插件锁需要 paddle 官方源；基础包锁不再需要，去掉可以让基础包构建
 # 完全不接触 paddlepaddle.org.cn 。
 PADDLE_INDEX = "paddlepaddle.org.cn"
-GPU_RUNTIME_EXCLUSIONS = {"aistudio-sdk"}
+# CUDA仅使用本地推理，不提供PaddleX BOS云存储或这些包的开发/测试入口。
+# 与runtime-subsets-windows.json的显式投影规则、真实消费者验收同步维护。
+GPU_RUNTIME_EXCLUSIONS = {"aistudio-sdk", "bce-python-sdk", "crc32c", "future", "psutil", "pycryptodome"}
 
 _ENTRY = re.compile(r"^([A-Za-z0-9][A-Za-z0-9._-]*)\s*==")
 

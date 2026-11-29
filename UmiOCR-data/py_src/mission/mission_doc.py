@@ -1,3 +1,4 @@
+from ..utils.image_formats import DocumentFileBudgetError, check_document_file
 from ..utils.runtime_i18n import tr
 # ===============================================
 # =============== 文档 - 任务管理器 ===============
@@ -84,7 +85,10 @@ class _MissionDocClass(Mission):
         import fitz
         # =============== 加载文档，获取文档操作对象 ===============
         try:
+            check_document_file(msnPath)
             doc = fitz.open(msnPath)
+        except DocumentFileBudgetError as exc:
+            return f"[Error] {msnPath}：{exc}"
         except Exception as e:
             return f"[Error] fitz.open error: {msnPath} {e}"
         if doc.is_encrypted and not doc.authenticate(password):

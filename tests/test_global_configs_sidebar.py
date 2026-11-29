@@ -173,9 +173,14 @@ Configs {
                     js('blinkAnimation.stop()', item)
                 js('panelComponent.scrollToGroup(' + str(index) + ')')
                 hits = [item for item in raw if js('blinkAnimation.running', item)]
+                current_index = js('currentGroupIndex', panel_object)
+                assert current_index == index, (index, current_index)
+                position = js('ScrollBar.vertical.position', panel_object)
+                assert 0 <= position <= 1, position
                 probes.append({'index':index,'expected_key':target.property('key'),
                     'expected_title':target.property('title'),'hit_keys':[item.property('key') for item in hits],
                     'hit_titles':[item.property('title') for item in hits],
+                    'selected_index':current_index,'scroll_position':position,
                     'hit_is_exact_current_object':len(hits) == 1 and hits[0] == target})
         finally:
             for item in raw:
@@ -234,6 +239,12 @@ Configs {
                     assert 'virtual.display.group' in sample['active_registry_keys'] and 'advanced.synthetic.group' in sample['active_registry_keys'], sample
                     assert 'nestedWithoutDot' in sample['registry_keys'] and 'nestedWithoutDot' not in sample['active_registry_keys'], sample
                     assert all(key not in js('getValueDict()') for key in ('virtual.display.group','advanced.synthetic.group','nestedWithoutDot')), '虚拟展示组不能成为持久化键'
+                    assert js('panelComponent.scrollToGroupKey("nestedWithoutDot")'), '嵌套展示键应能直达'
+                    assert js('panelComponent.currentGroupIndex') == 1, '嵌套目标必须选中所属外层组'
+                    selected = js('panelComponent.currentGroupIndex')
+                    assert not js('panelComponent.scrollToGroupKey("missing.group")')
+                    assert js('panelComponent.currentGroupIndex') == selected, '无效快捷入口不能改变选择'
+                    sample['nested_group_shortcut'] = {'key':'nestedWithoutDot','outer_index':selected,'missing_key_rejected':True}
                 assert sample['panel_is_current'] and sample['equal'] and sample['buttons_equal'] and sample['visibility_equal'], sample
                 assert len(sample['left']) == 3 and all('nested' not in group['title'] for group in sample['left']), sample
                 js('advanced=true')
@@ -241,6 +252,12 @@ Configs {
                 samples.append(expanded)
                 assert expanded['visibility_equal'] and expanded['panel'] == sample['panel'], expanded
                 js('advanced=false')
+                # 当前无OCR定义的真实配置布局不含模型组；工作台请求必须回退插件管理。
+                page.focusGroup('plugins.models')
+                QCoreApplication.processEvents()
+                assert js('panelComponent.navigationGroupKey') == 'plugins'
+                assert sample['active_registry_keys'][js('panelComponent.currentGroupIndex')] == 'plugins'
+                sample['missing_model_fallback'] = 'plugins'
                 assert not app.allWindows(), '此回归不能创建QWindow'
             except Exception as exc:
                 failure.append(str(exc))

@@ -33,12 +33,11 @@ Item {
         createWin(winMsgMemory, argd)
     }
 
-    // 显示一个双选项对话窗
-    function showDialog(title, msg, callback, yesText, noText, type) {
-        const argd = {
-            title:title, msg:msg, callback:callback, yesText:yesText, noText:noText, type:type
-        }
-        createWin(winDialog, argd)
+    // 可用独立的记忆 ID 增加“不再弹窗”。
+    function showDialog(title, msg, callback, yesText, noText, type, memoryId) {
+        if(memoryId && qmlapp.globalConfigs.getValue("window.messageMemory").includes(memoryId))
+            return
+        createWin(winDialog, {title, msg, callback, yesText, noText, type, memoryId})
     }
 
     // 显示一个双选项带倒计时对话窗
@@ -162,7 +161,6 @@ Item {
         }
     }
 
-    // 有两个键（确认/取消）的对话框
     Component {
         id: winDialog
 
@@ -174,6 +172,7 @@ Item {
             property string winId: ""
             property string yesText: ""
             property string noText: ""
+            property string memoryId: ""
             property var callback // 回调函数
 
             visible: true
@@ -187,15 +186,23 @@ Item {
                 title: win.title // 标题
                 msg: win.msg // 内容
                 type: win.type // 类型
-                btnsList: [ // 按钮列表
-                    // 确认
-                    {"text": yesText, "value": true, "textColor": messageRoot.getYesColor(win.type), "bgColor": theme.specialBgColor},
-                    // 取消
-                    {"text": noText, "value": false, "textColor": theme.subTextColor, "bgColor": theme.bgColor},
-                ]
+                btnsList: {
+                    const buttons = [
+                        {"text": yesText, "value": true, "textColor": messageRoot.getYesColor(win.type), "bgColor": theme.specialBgColor},
+                        {"text": noText, "value": false, "textColor": theme.subTextColor, "bgColor": theme.bgColor},
+                    ]
+                    if(win.memoryId) buttons.push({"text": qsTr("不再弹窗"), "value": "dismiss"})
+                    return buttons
+                }
                 onClosed: (value)=>{
-                    callback(value)
-                    messageRoot.close(winId) // 关闭窗口
+                    if(value === "dismiss") {
+                        const midList = qmlapp.globalConfigs.getValue("window.messageMemory")
+                        qmlapp.globalConfigs.setValue("window.messageMemory", [...midList, win.memoryId], false, true)
+                        UmiSettings.sync()
+                    } else {
+                        callback(value)
+                    }
+                    messageRoot.close(winId)
                 }
             }
         }

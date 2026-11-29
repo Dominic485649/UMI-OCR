@@ -98,7 +98,14 @@ Item {
         assert (pyside / "plugins" / relative).is_file(), relative
     for relative in manifest["qmlModules"]:
         assert (pyside / "qml" / relative / "qmldir").is_file(), relative
-    assert not (pyside / "Qt6WebEngineCore.dll").exists()
+    # 富Markdown预览实际使用WebEngine，不能再沿用旧版“完全不带WebEngine”的断言。
+    assert {"QtWebEngineCore.pyd", "QtWebEngineQuick.pyd"} <= set(manifest["pythonExtensions"])
+    assert (pyside / "Qt6WebEngineCore.dll").is_file()
+    assert (pyside / "QtWebEngineProcess.exe").is_file()
+    for name in manifest["webEngineResources"]:
+        assert (pyside / "resources" / name).is_file(), name
+    for locale in manifest["webEngineLocales"]:
+        assert (pyside / "translations" / "qtwebengine_locales" / (locale + ".pak")).is_file(), locale
     assert not (pyside / "opengl32sw.dll").exists()
     assert not (pyside / "qml" / "QtQuick" / "Controls" / "Material").exists()
 

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -28,7 +29,14 @@ EXCLUDED_PARTS = {
 SOURCE_ROOTS = {"umiocr-data", "build", "tests", "benchmarks", "docs", "licenses", "third_party", ".github", "dev-tools", "pystand_for_umiocr"}
 ROOT_FILES = {"copying", "license", "source-code.md", "change_log.md", "pyproject.toml", ".gitignore", ".gitattributes", "version", "source-export.json"}
 SOURCE_SUFFIXES = {".py", ".ps1", ".qml", ".js", ".json", ".md", ".c", ".cpp", ".h", ".hpp", ".cmake", ".in", ".lock", ".yaml", ".yml", ".bat", ".cmd", ".sh", ".toml", ".ini", ".ts", ".po", ".png", ".jpg", ".jpeg", ".svg", ".ico", ".qrc", ".ttf", ".otf", ".webp", ".gif", ".qm", ".txt"}
-SOURCE_SUFFIXES.update({".rc", ".manifest", ".xml", ".qss", ".hlsl", ".glsl", ".vert", ".frag", ".csv"})
+SOURCE_SUFFIXES.update({".rc", ".manifest", ".xml", ".qss", ".hlsl", ".glsl", ".vert", ".frag", ".csv", ".html", ".css", ".woff", ".woff2", ".patch"})
+PUBLIC_BUILD_PATCHES = {
+    "qtwebengine-6.11.2-disable-ffmpeg.patch",
+    "qtwebengine-6.11.2-no-doc-target-guard.patch",
+    "qtwebengine-6.11.2-msvc-jumbo-includes.patch",
+    "qtwebengine-6.11.2-devtools-extension-guard.patch",
+    "sklearn-1.7.2-defer-unused-statistics.patch",
+}
 EXCLUDED_PLUGIN_ROOTS = {
     "win32_paddleocrv6_cpu",
     "win32_paddleocrvl_1_6",
@@ -62,8 +70,9 @@ def version_from_about(path: Path) -> str:
     raise RuntimeError(f"about.json has no usable version: {path}")
 
 
-def relative_entries(repo: Path) -> list[Path]:
-    raw = git_output(repo, "ls-files", "--cached", "--others", "--exclude-standard", "-z")
+def relative_entries(repo: Path, *, tracked_only: bool = False) -> list[Path]:
+    extra = () if tracked_only else ("--others", "--exclude-standard")
+    raw = git_output(repo, "ls-files", "--cached", *extra, "-z")
     return [Path(value) for value in raw.split("\0") if value]
 
 
@@ -72,7 +81,10 @@ def is_excluded(relative: Path, *, public: bool) -> bool:
     lowered = [part.casefold() for part in relative.parts]
     if not lowered or relative.is_absolute() or ".." in relative.parts or any(":" in part for part in relative.parts):
         return True
-    if parts.intersection(EXCLUDED_PARTS):
+    excluded = parts.intersection(EXCLUDED_PARTS)
+    if lowered[:4] == ["umiocr-data", "qt_res", "preview", "vendor"] and relative.suffix.casefold() in {".js", ".css", ".woff2"}:
+        excluded.discard("vendor")  # 固定离线浏览器资源，不是 OCR 的推理依赖树。
+    if excluded:
         return True
     # This is an obsolete local-candidate inventory, not a source input or
     # a license text for the current CUDA-only products.
@@ -80,12 +92,14 @@ def is_excluded(relative: Path, *, public: bool) -> bool:
         return True
     if lowered[0] not in SOURCE_ROOTS:
         return len(lowered) != 1 or not (lowered[0] in ROOT_FILES or lowered[0].startswith(("readme", "contributing", "notice")))
+    if lowered[:2] == ['build', 'patches']:
+        return len(lowered) != 3 or lowered[2] not in PUBLIC_BUILD_PATCHES
     if lowered[0] == "build" and (len(lowered) < 2 or lowered[1] not in {"tools", "windows"}):
-        return len(lowered) != 2 or not (lowered[1] == "qt-runtime-whitelist.json" or "lock" in lowered[1] or lowered[1].startswith(("requirements-", "constraints-")))
+        return len(lowered) != 2 or not (lowered[1] in {"qt-runtime-whitelist.json", "runtime-subsets-windows.json"} or "lock" in lowered[1] or lowered[1].startswith(("requirements-", "constraints-")))
     if lowered[0] == "benchmarks" and (len(lowered) != 2 or relative.suffix.casefold() != ".py"):
         return True  # 交付测量工具源码，不混入旧结果或本地机器数据。
     if lowered[0] == "umiocr-data":
-        if len(lowered) < 2 or lowered[1] not in {"main.py", "about.json", "version.py", "runtime_archive_bootstrap.py", "help 帮助.txt", "py_src", "qt_res", "i18n", "plugins"}:
+        if len(lowered) < 2 or lowered[1] not in {"main.py", "about.json", "version.py", "runtime_archive_bootstrap.py", "shared_runtime_bootstrap.py", "help 帮助.txt", "py_src", "qt_res", "i18n", "plugins"}:
             return True
     if lowered[0] not in {"licenses", "third_party", "tests"} and relative.suffix.casefold() not in SOURCE_SUFFIXES and relative.name != "CMakeLists.txt":
         return True
@@ -102,9 +116,9 @@ def is_excluded(relative: Path, *, public: bool) -> bool:
     return any(part in EXCLUDED_PLUGIN_ROOTS for part in lowered[plugin_index + 1:plugin_index + 2])
 
 
-def files_for_repo(repo: Path, *, public: bool) -> list[Path]:
+def files_for_repo(repo: Path, *, public: bool, tracked_only: bool = False) -> list[Path]:
     selected: list[Path] = []
-    for relative in relative_entries(repo):
+    for relative in relative_entries(repo, tracked_only=tracked_only):
         if is_excluded(relative, public=public):
             continue
         path = repo / relative
@@ -116,7 +130,7 @@ def files_for_repo(repo: Path, *, public: bool) -> list[Path]:
         # Source mirrors never include arbitrary generated trees.  Keep build
         # scripts, locks, notices and tests; exclude only generated build data.
         if relative.parts and relative.parts[0].casefold() == "build":
-            allowed = {"tools", "windows"}
+            allowed = {"tools", "windows", "patches"}
             if len(relative.parts) > 1 and relative.parts[1].casefold() not in allowed:
                 # Top-level lock files in build/ are part of corresponding
                 # source; generated reports and caches are not.
@@ -126,8 +140,9 @@ def files_for_repo(repo: Path, *, public: bool) -> list[Path]:
     return sorted(selected, key=lambda item: item.as_posix().casefold())
 
 
-def mirror_sources(repo: Path, destination: Path, *, data_only: bool = False, plugin_only: bool = False) -> None:
-    files = files_for_repo(repo, public=True)
+def mirror_sources(repo: Path, destination: Path, *, data_only: bool = False, plugin_only: bool = False,
+                   tracked_only: bool = False) -> None:
+    files = files_for_repo(repo, public=True, tracked_only=tracked_only)
     if destination.is_symlink():
         raise RuntimeError(f"source mirror destination is a link: {destination}")
     destination = destination.expanduser().resolve()
@@ -153,6 +168,12 @@ def collect_mirror(repo: Path, mirror: Path) -> tuple[dict[str, str], dict[str, 
     manifest = {}
     if not mirror.is_dir():
         raise RuntimeError(f"source mirror is missing: {mirror}")
+    if (mirror / 'third_party/pymupdf-local-build').exists():
+        spec = importlib.util.spec_from_file_location('snapshot_pymupdf_source',
+                                                      Path(__file__).with_name('pymupdf_release_source.py'))
+        pymupdf = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(pymupdf)
+        pymupdf.verify_mirror(mirror)
     for path in sorted(mirror.rglob("*")):
         ensure_under(path, mirror)
         if path.is_symlink():
@@ -165,8 +186,12 @@ def collect_mirror(repo: Path, mirror: Path) -> tuple[dict[str, str], dict[str, 
     return manifest, {"host": git_output(repo, "rev-parse", "HEAD").strip()}, ["public host/CUDA source mirror and locked third-party source archives"]
 
 
-def locked_sources(repo: Path, cache: Path) -> list[tuple[Path, Path]]:
-    lock = json.loads((repo / "build/sources-windows-cu126.lock.json").read_text(encoding="utf-8"))
+def locked_sources(repo: Path, cache: Path, lock_path: Path | None = None) -> list[tuple[Path, Path]]:
+    selected_lock = lock_path or repo / "build/sources-windows-cu126.lock.json"
+    if not selected_lock.is_absolute():
+        selected_lock = repo / selected_lock
+    selected_lock = ensure_under(selected_lock, repo)
+    lock = json.loads(selected_lock.read_text(encoding="utf-8"))
     result = []
     for asset in lock.get("thirdPartySources", []):
         name = str(asset["name"])
@@ -284,6 +309,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--mirror-dir", type=Path, help="copy public sources into a new directory")
     parser.add_argument("--data-dir", type=Path, help="copy current host data, excluding all plugins")
     parser.add_argument("--plugin-dir", type=Path, help="copy current public CUDA adapter sources only")
+    parser.add_argument("--tracked-only", action="store_true", help="do not include unrelated untracked files in a source mirror")
     parser.add_argument("--source-cache", type=Path, help="existing locked corresponding-source cache; never downloaded")
     parser.add_argument("--mirror-source", type=Path, help="freeze a fresh source mirror with locked third_party archives")
     parser.add_argument(
@@ -298,8 +324,11 @@ def main(argv: list[str] | None = None) -> int:
         if args.mirror_dir or args.data_dir or args.plugin_dir:
             if args.scope != "public" or args.include_sibling_repo:
                 raise RuntimeError("source mirrors only support the public repository boundary")
-            mirror_sources(repo, args.mirror_dir or args.data_dir or args.plugin_dir, data_only=bool(args.data_dir), plugin_only=bool(args.plugin_dir))
+            mirror_sources(repo, args.mirror_dir or args.data_dir or args.plugin_dir, data_only=bool(args.data_dir),
+                           plugin_only=bool(args.plugin_dir), tracked_only=args.tracked_only)
             return 0
+        if args.tracked_only:
+            raise RuntimeError("--tracked-only requires a source mirror destination")
         if args.include_sibling_repo and args.scope != "legacy":
             raise RuntimeError("--include-sibling-repo requires explicit --scope legacy")
         siblings = [path.expanduser().resolve() for path in args.include_sibling_repo]

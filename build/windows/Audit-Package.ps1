@@ -25,11 +25,15 @@
 #>
 param(
     [Parameter(Mandatory = $true)][string]$PackageRoot,
-    [ValidateSet("base", "plugin", "auto")][string]$Kind = "auto",
+    [ValidateSet("base", "plugin", "winml", "winml-host", "winml-vl", "auto")][string]$Kind = "auto",
+    [string]$HostBuildReceipt = '',
+    [string]$WinMLPython = '',
     [string]$CpuStagingRoot = "",
     [switch]$RequirePublicRelease,
     [switch]$LocalCandidate,
-    [string]$ReleaseGates = ""
+    [string]$ReleaseGates = "",
+    [string]$ReportRoot = "",
+    [ValidateSet('', 'base', 'cuda', 'vl')][string]$InstalledSharedRuntime = ''
 )
 
 $ErrorActionPreference = "Stop"
@@ -42,6 +46,17 @@ if ($RequirePublicRelease -and -not $ReleaseGates) {
 $root = (Resolve-Path -LiteralPath $PackageRoot).Path
 $metadataRoot = $root
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
+if ($InstalledSharedRuntime) {
+    if ($RequirePublicRelease -or $ReleaseGates -or $ReportRoot -or $CpuStagingRoot) {
+        throw '共享运行时重装审计不签发来源证据或正式发布结论。'
+    }
+    $python = Join-Path $root 'UmiOCR-data/runtime/python.exe'
+    if (-not (Test-Path -LiteralPath $python -PathType Leaf)) { throw '重装组合缺少本体 Python。' }
+    & $python -I -B -S -X utf8 (Join-Path $RepoRoot 'build/tools/shared_runtime_projection.py') `
+        --installed-root $root --component $InstalledSharedRuntime
+    if ($LASTEXITCODE -ne 0) { throw '重装共享闭包审计失败。' }
+    return
+}
 $cpuEvidenceArgs = @()
 if ($CpuStagingRoot) {
     $CpuStagingRoot = [IO.Path]::GetFullPath($CpuStagingRoot)
@@ -72,12 +87,44 @@ function RequireFile([string]$relativePath, [string]$why) {
 # ===================== 自动判定产物类型 =====================
 
 if ($Kind -eq "auto") {
-    if (Test-Path -LiteralPath (Join-Path $root "Umi-OCR.exe")) { $Kind = "base" }
+    if (Test-Path -LiteralPath (Join-Path $root 'adapter/UmiOCR-data/plugins/win32_PaddleOCRVL_1_6/umi-plugin.json') -PathType Leaf) { $Kind = 'winml-vl' }
+    elseif (Test-Path -LiteralPath (Join-Path $root "Umi-OCR.exe")) { $Kind = "base" }
     elseif (Get-ChildItem -Recurse -Filter "umi-plugin.json" -LiteralPath $root -ErrorAction SilentlyContinue) { $Kind = "plugin" }
     else { throw "无法判定产物类型：既没有 Umi-OCR.exe 也没有 umi-plugin.json 。请显式指定 -Kind 。" }
 }
+$winmlManifest = Join-Path $root 'UmiOCR-data/plugins/win32_PaddleOCRv6_WinML/umi-plugin.json'
+if ($Kind -eq 'plugin' -and (Test-Path -LiteralPath $winmlManifest -PathType Leaf)) { $Kind = 'winml' }
+$baseAbout = Join-Path $root 'UmiOCR-data/about.json'
+if ($Kind -eq 'base' -and (Test-Path -LiteralPath $baseAbout -PathType Leaf)) {
+    $version = (Get-Content -LiteralPath $baseAbout -Raw | ConvertFrom-Json).version
+    if ("$($version.major).$($version.minor).$($version.patch)" -ceq '3.2.0') { $Kind = 'winml-host' }
+}
 Write-Host "审计类型: $Kind"
 Write-Host "审计目录: $root"
+
+if ($Kind -in @('winml', 'winml-host', 'winml-vl')) {
+    if (-not $LocalCandidate -or $RequirePublicRelease -or $ReleaseGates -or $CpuStagingRoot) {
+        throw 'Windows ML 只支持独立本地候选审计，不能绕过公开发布门禁。'
+    }
+    if ([bool]$HostBuildReceipt -xor ($Kind -eq 'winml-host')) {
+        throw '仅纯 Windows ML 本体必须提供 -HostBuildReceipt。'
+    }
+    if ($Kind -eq 'winml-host') {
+        foreach ($name in @('Umi-OCR.exe', 'UmiOCR-data/native/UmiOCR-HdrCapture.dll')) {
+            $record = (Get-Item -LiteralPath (Join-Path $root $name)).VersionInfo
+            if ($record.FileVersion -cne '3.2.0.0' -or $record.ProductVersion -cne '3.2.0') {
+                throw "本体原生文件的实际版本不是 3.2.0：$name"
+            }
+        }
+    }
+    $python = if ($WinMLPython) { $WinMLPython } else { (Get-Command python.exe -ErrorAction Stop).Source }
+    $winmlArgs = @('--kind', $Kind, '--local-candidate', '--staging-root', $root, '--repo-root', $RepoRoot)
+    if ($ReportRoot) { $winmlArgs += @('--report-root', $ReportRoot) }
+    if ($HostBuildReceipt) { $winmlArgs += @('--host-build-receipt', $HostBuildReceipt) }
+    & $python -I -B -S -X utf8 (Join-Path $RepoRoot 'build/tools/verify_release_evidence.py') @winmlArgs
+    if ($LASTEXITCODE -ne 0) { throw 'Windows ML 本地封存审计失败。' }
+    return
+}
 
 # Evidence is generated from the extracted artifact before the structural
 # checks below.  A normal audit records unresolved legal gates; the explicit
@@ -134,6 +181,7 @@ if ($evidenceKind) {
             )
             $evidenceArgs += $cpuEvidenceArgs
             if ($ReleaseGates) { $evidenceArgs += @("--release-gates", $ReleaseGates) }
+            if ($ReportRoot) { $evidenceArgs += @("--report-root", $ReportRoot) }
             if ($RequirePublicRelease) { $evidenceArgs += "--require-public-release" }
             & $evidencePython -I -B -S -X utf8 @evidenceArgs
             if ($LASTEXITCODE -ne 0) { Fail "artifact evidence verifier 未通过（kind=$evidenceKind）" }
@@ -172,19 +220,30 @@ $forbiddenNames = @(
     "__pycache__"
 )
 if ($evidenceKind -ne "cpu") { $forbiddenNames += "*onnxruntime*" }
+if ($Kind -eq 'base') {
+    $forbiddenNames += @('UmiOCR-WindowsMLWorker.exe', 'DirectML.dll', 'Microsoft.Windows.AI.MachineLearning.dll', 'win32_PaddleOCRv6_WinML')
+}
 # document 插件会在自己的清单、源码和故障提示中说明外部 VLM 服务。
 # 这不是把模型或服务端混入归档。基础包则完全不应含这类源码；只有
 # 基础包使用名称规则和源码文本扫描。二进制/模型规则始终对两类产物生效。
+$basePluginNames = @()
 if ($Kind -eq "base") {
-    $forbiddenNames += @(
+    $basePluginNames = @(
         "*$nameDash*",
         "*$nameCompact*",
         "*$nameShort*",
         ("win32_" + $nameCompact + "_1_6")
     )
 }
+$forbiddenNames += $basePluginNames
 $nameViolations = foreach ($pattern in $forbiddenNames) {
-    Get-ChildItem -Recurse -Force -LiteralPath $root -Filter $pattern -ErrorAction SilentlyContinue
+    foreach ($item in Get-ChildItem -Recurse -Force -LiteralPath $root -Filter $pattern -ErrorAction SilentlyContinue) {
+        $relative = [IO.Path]::GetRelativePath($root, $item.FullName).Replace("\", "/")
+        # 源码镜像的 Markdown 文档可说明独立插件；不放宽模型/服务规则或运行目录。
+        if ($basePluginNames -contains $pattern -and -not $item.PSIsContainer -and
+            $relative -like "source/docs/*" -and $item.Extension -ieq ".md") { continue }
+        $item
+    }
 }
 foreach ($item in ($nameViolations.FullName | Select-Object -Unique)) {
     Fail "禁止的发布内容: $item"
@@ -202,13 +261,16 @@ if ($Kind -eq "base") {
         if ($relative -in @("source-snapshot.json", "source-provenance.json")) { continue }
         if ($textExtensions -notcontains $file.Extension.ToLower()) { continue }
         $contents = [string](Get-Content -Raw -LiteralPath $file.FullName)
-        if ($relative -eq "UmiOCR-data/py_src/plugins_controller/manifest.py") {
-            # The host names this exact old id to reject its incompatible
-            # implementation.  Exempt only that standalone set-entry line;
-            # actual imports, service paths and model binaries remain banned.
+        if ($relative -in @("UmiOCR-data/py_src/plugins_controller/manifest.py", "UmiOCR-data/py_src/utils/ui_unlock.py")) {
+            # 精确宿主模块可声明该插件ID用于迁移拒绝或UI能力路由。
+            # 只豁免独立声明行；插件实现、导入、服务和模型路径仍拒绝。
             $contents = ($contents -split "`r?`n" | Where-Object {
                 $_ -notmatch '^\s*["'']win32_PaddleOCRVL_1_6["''],?\s*$'
             }) -join "`n"
+        }
+        if ($relative -eq "UmiOCR-data/py_src/plugins_controller/model_downloads.py") {
+            # 与容器审计一致：只允许通用格式检查的精确字面量，不豁免该文件的其它内容。
+            $contents = $contents.Replace('".gguf"', '""').Replace('b"GGUF"', '""').Replace('"下载内容不是 GGUF 模型。"', '""')
         }
         foreach ($term in $forbiddenText) {
             if (([string]$contents).IndexOf($term, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
@@ -308,6 +370,14 @@ function Invoke-BaseAudit {
         "UmiOCR-data\qt_res\qml\ApiManager\OcrManager.qml",
         "UmiOCR-data\qt_res\qml\ApiManager\DocumentManager.qml",
         # Qt 运行时
+        "UmiOCR-data\py_src\document\markdown_preview.py",
+        "UmiOCR-data\qt_res\qml\Widgets\DocumentMarkdownPreview.qml",
+        "UmiOCR-data\qt_res\preview\index.html",
+        "UmiOCR-data\qt_res\preview\render.js",
+        "UmiOCR-data\qt_res\preview\reader.css",
+        "UmiOCR-data\site-packages\PySide6\QtWebEngineCore.pyd",
+        "UmiOCR-data\site-packages\PySide6\QtWebEngineQuick.pyd",
+        "UmiOCR-data\site-packages\PySide6\QtWebEngineProcess.exe",
         "UmiOCR-data\site-packages\PySide6\QtWidgets.pyd",
         "UmiOCR-data\site-packages\PySide6\Qt6Widgets.dll",
         "UmiOCR-data\site-packages\PySide6\qml\Qt\labs\platform\qmldir",
@@ -317,6 +387,31 @@ function Invoke-BaseAudit {
         "UmiOCR-data\site-packages\PySide6\plugins\styles\qmodernwindowsstyle.dll"
     )
     foreach ($relativePath in $requiredRuntime) { RequireFile $relativePath "基础包运行时闭包文件" }
+    $previewManifest = Join-Path $root "LICENSES/markdown-preview/manifest.json"
+    if (Test-Path -LiteralPath $previewManifest -PathType Leaf) {
+        try {
+            $preview = Get-Content -Raw -LiteralPath $previewManifest | ConvertFrom-Json
+            foreach ($package in $preview.packages) {
+                foreach ($entry in $package.files.PSObject.Properties) {
+                    $relative = $entry.Name
+                    if ($relative -notmatch '^(?:[A-Za-z0-9_.-]+/)*[A-Za-z0-9_.-]+$' -or $relative.Split('/') -contains '..') {
+                        Fail "离线预览清单路径无效: $relative"
+                        continue
+                    }
+                    foreach ($prefix in @("UmiOCR-data/qt_res/preview/vendor/", "source/UmiOCR-data/qt_res/preview/vendor/")) {
+                        $path = Join-Path $root ($prefix + $relative)
+                        RequireFile ($prefix + $relative) "离线预览运行资源及对应源码"
+                        if (Test-Path -LiteralPath $path -PathType Leaf) {
+                            $hash = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
+                            if ($hash -ne $entry.Value.sha256 -or (Get-Item -LiteralPath $path).Length -ne $entry.Value.bytes) {
+                                Fail "离线预览资源与锁定清单不一致: $prefix$relative"
+                            }
+                        }
+                    }
+                }
+            }
+        } catch { Fail "离线预览资源清单核验失败: $_" }
+    } else { Fail "缺少离线预览资源清单" }
 
     # 基础包必需的第三方发行版
     # 与 py_src 的实际 import 集合一一对应，见 build/tools/measure_closure.py 的扫描结果。
@@ -347,7 +442,10 @@ function Invoke-BaseAudit {
         "LICENSES\RELEASE_EVIDENCE.md",
         "LICENSES\LGPL-2.1.txt",
         "LICENSES\LGPL-3.0.txt",
-        "LICENSES\GPL-3.0.txt"
+        "LICENSES\GPL-3.0.txt",
+        "LICENSES\markdown-preview\manifest.json",
+        "LICENSES\QtWebEngine\manifest.json",
+        "LICENSES\QtWebEngine\third-party-notices.zip"
     )
     if (-not $LocalCandidate) {
         $baseLicenseFiles += @(
@@ -403,6 +501,15 @@ function Invoke-BaseAudit {
             if (-not (Test-Path -LiteralPath (Join-Path $pysideRoot (Join-Path "qml" (Join-Path $relative "qmldir"))) -PathType Leaf)) {
                 Fail "Qt QML 模块缺失: $relative"
             }
+        }
+        foreach ($name in @($qtManifest.executables)) {
+            if (-not (Test-Path -LiteralPath (Join-Path $pysideRoot $name) -PathType Leaf)) { Fail "Qt 可执行文件缺失: $name" }
+        }
+        foreach ($name in @($qtManifest.webEngineResources)) {
+            if (-not (Test-Path -LiteralPath (Join-Path $pysideRoot "resources/$name") -PathType Leaf)) { Fail "WebEngine 资源缺失: $name" }
+        }
+        foreach ($locale in @($qtManifest.webEngineLocales)) {
+            if (-not (Test-Path -LiteralPath (Join-Path $pysideRoot "translations/qtwebengine_locales/$locale.pak") -PathType Leaf)) { Fail "WebEngine locale 缺失: $locale" }
         }
         foreach ($name in @($qtManifest.rootDlls)) {
             if (-not (Test-Path -LiteralPath (Join-Path $pysideRoot $name) -PathType Leaf)) {
@@ -675,7 +782,27 @@ function Invoke-PluginAudit {
                     Fail "[$pluginId] 对应源码镜像缺少 artifact evidence: $name"
                 }
             }
-            $gpuSourceLock = Join-Path $sourceRoot "build\sources-windows-cu126.lock.json"
+            # 新插件按随包覆盖记录选择来源锁；旧包仍保持原 cu126 证据范围。
+            $gpuCudaVersion = '12.6'
+            $gpuSupportPath = Join-Path $pluginDir 'cuda-support.json'
+            $gpuSupportRequired = ([version]$manifest.version -ge [version]'3.0.7')
+            if ($gpuSupportRequired -or (Test-Path -LiteralPath $gpuSupportPath -PathType Leaf)) {
+                foreach ($name in 'cuda_runtime_check.py','cuda-support.json','runtime-subset.json') {
+                    if (-not (Test-Path -LiteralPath (Join-Path $pluginDir $name) -PathType Leaf)) {
+                        Fail "[$pluginId] 缺少 GPU 兼容检查文件: $name"
+                    }
+                }
+                if (Test-Path -LiteralPath $gpuSupportPath -PathType Leaf) {
+                    $gpuSupport = Get-Content -Raw -LiteralPath $gpuSupportPath | ConvertFrom-Json
+                    $gpuCudaVersion = [string]$gpuSupport.cuda_version
+                }
+            }
+            $gpuSourceLockName = switch ($gpuCudaVersion) {
+                '12.6' { 'sources-windows-cu126.lock.json' }
+                '12.9' { 'sources-windows-cu129.lock.json' }
+                default { throw "未审定的 CUDA 来源锁映射: $gpuCudaVersion" }
+            }
+            $gpuSourceLock = Join-Path $sourceRoot "build\$gpuSourceLockName"
             $ffmpegSource = Join-Path $sourceRoot "third_party\ffmpeg-4.4.4.tar.xz"
             if ($packagedSourceRequired -and -not (Test-Path -LiteralPath $gpuSourceLock -PathType Leaf)) {
                 Fail "[$pluginId] 对应源码镜像缺少 source lock"

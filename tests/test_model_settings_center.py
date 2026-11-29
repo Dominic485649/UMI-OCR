@@ -218,7 +218,7 @@ def run(data: Path, output: Path):
         functions = [helper.qml_function(qml / "Configs/GlobalConfigs.qml", name) for name in
                      ("orderedPluginStates", "modelSettingsLayout", "withoutDeviceItems", "buildPanelLayout", "serviceActionButtons")]
         functions += [helper.qml_function(qml / "Configs/Configs.qml", "defaultPanelLayout")]
-        evaluate('var ocrManager=manager,definitionRevision=1; var pluginStates=[{id:"other",name:"其他",state:"disabled"},{id:"vl",name:"VL",state:"ready",settingsOrder:20},{id:"pp",name:"PP",state:"ready",settingsOrder:10}]; var pluginServiceSpecs={vl:[{id:"model"}]}; function showPluginServiceHealth(){} function configurePluginService(){}; shared.configDict.plugins={title:"插件管理",type:"group",btns:{title:"操作",btnsList:[]},enable_pp:{title:"启用",default:true},enable_vl:{title:"启用",default:true},enable_other:{title:"启用",default:false}}; shared.configDict.document={title:"结构化文档",type:"group",api:{title:"接口",default:"vl"},vl:{title:"VL",type:"group",pipeline:{title:"版面",type:"group",model:{title:"模型",default:"layout"},cudaDevice:{title:"版面GPU",default:"gpu:0",deviceProvider:"nvidia-cuda"}}}}; shared.configDict.pluginServices={type:"group",vl:{type:"group",model:{type:"group",context:{title:"上下文",default:16384}}}}; shared.reload(); var configDict=shared.configDict,originDict=shared.originDict;')
+        evaluate('var ocrManager=manager,definitionRevision=1,documentUiEnabled=true; var documentManager={localOptions:{vl:{}}}; var pluginStates=[{id:"other",name:"其他",state:"disabled"},{id:"vl",name:"VL",state:"ready",settingsOrder:20},{id:"pp",name:"PP",state:"ready",settingsOrder:10}]; var pluginServiceSpecs={vl:[{id:"model"}]}; function showPluginServiceHealth(){} function configurePluginService(){}; shared.configDict.plugins={title:"插件管理",type:"group",btns:{title:"操作",btnsList:[]},enable_pp:{title:"启用",default:true},enable_vl:{title:"启用",default:true},enable_other:{title:"启用",default:false}}; shared.configDict.document={title:"结构化文档",type:"group",api:{title:"接口",default:"vl"},vl:{title:"VL",type:"group",pipeline:{title:"版面",type:"group",model:{title:"模型",default:"layout"},cudaDevice:{title:"版面GPU",default:"gpu:0",deviceProvider:"nvidia-cuda"}}}}; shared.configDict.pluginServices={type:"group",vl:{type:"group",model:{type:"group",context:{title:"上下文",default:16384}}}}; shared.reload(); var configDict=shared.configDict,originDict=shared.originDict;')
         evaluate('\n'.join(functions))
         evaluate('var layout=buildPanelLayout(); var pluginLayout=layout.find(item=>item.key==="plugins");')
         assert evaluate('layout.some(item=>item.key==="ocr")').toBool() is False
@@ -335,6 +335,46 @@ def run(data: Path, output: Path):
         assert evaluate('Object.keys(freshManager.taskSources).length').toInt() == 1
         assert evaluate('firstTaskPage.compList.some(item=>item.sourceKey==="ocr.threshold")').toBool()
         checks.append("未预建任务来源时首次打开页面也无panelLayout绑定循环，布局计算本身不创建来源")
+        # 清掉前一用例静态捕获的旧插件布局；真实全局布局会随定义更新。
+        evaluate('shared.panelLayout=null; shared.reload()')
+        # 通过实际 QVariantList 与 Configs 验证 3.2.0 的迁移默认，不调用识别后端。
+        winml_id = "win32_PaddleOCRv6_WinML"
+        winml_config = ROOT / "UmiOCR-data/plugins" / winml_id / "config.py"
+        spec = importlib.util.spec_from_file_location("winml_config", winml_config)
+        winml = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(winml)
+        options = {"other": {"meta": {"settingsOrder": 1}}, winml_id: winml.CONFIG}
+        api_key = ("Global", "ocr.api")
+        device_key = ("Global", f"ocr.{winml_id}.device")
+        adapter_key = ("Global", f"ocr.{winml_id}.adapterIndex")
+        reload_models = 'freshManager.init1(qmlapp.msnConnector.modelOptions()); shared.reload(); shared.flushCache()'
+        for old, expected in (("win32_PaddleOCRv6_CPU", "cpu"), ("win32_PaddleOCRv6_CUDA", "gpu")):
+            settings.values[api_key] = old
+            settings.values["Global", f"ocr.{old}.device"] = "gpu:7"
+            settings.values.pop(adapter_key, None)
+            evaluate(reload_models)
+            assert evaluate('shared.getValue("ocr.api")').toString() == winml_id
+            assert evaluate(f'shared.getValue("{device_key[1]}")').toString() == expected
+            assert evaluate(f'shared.getValue("{adapter_key[1]}")').toInt() == -1
+            assert settings.values[api_key] == old and device_key not in settings.values
+        settings.values[device_key] = "cpu"
+        settings.values[adapter_key] = 2
+        evaluate(reload_models)
+        assert evaluate(f'shared.getValue("{device_key[1]}")').toString() == "cpu"
+        assert evaluate(f'shared.getValue("{adapter_key[1]}")').toInt() == 2
+        evaluate(f'shared.setValue("{device_key[1]}","gpu",false,true)')
+        assert settings.values[device_key] == "gpu"
+        settings.values[api_key] = "other"
+        evaluate(reload_models)
+        assert evaluate('shared.getValue("ocr.api")').toString() == "other"
+        settings.values[api_key] = "win32_PaddleOCRv6_CUDA"
+        winml_options = options.pop(winml_id)
+        evaluate(reload_models)
+        assert evaluate('shared.getValue("ocr.api")').toString() == "other"
+        assert settings.values[api_key] == "win32_PaddleOCRv6_CUDA"  # 禁用时不启用或改写选择
+        options[winml_id] = winml_options
+        checkpoint()
+        checks.append("CPU/CUDA 选择迁移到 WinML 有效默认，不复制 CUDA 序号；保留已保存设置和禁用状态")
         assert not any(name.split(".")[0] in {"paddle", "torch", "paddlex", "paddleocr"} for name in sys.modules)
         report = {"passed": checks, "qwindow_count": 0, "gpu_started": False, "settings": "memory-only",
                   "reference_transport": transported,

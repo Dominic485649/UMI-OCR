@@ -30,7 +30,7 @@ Item {
             needController: true,
             title: qsTr("批量OCR"),
             intro: qsTr("# 批量OCR\n\n导入本地图片或文件夹，批量转换文字。\n\n支持格式：")
-                + " `jpg, jpe, jpeg, jfif, png, webp, bmp, tif, tiff`",
+                + " `jpg, jpe, jpeg, jfif, png, avif, webp, jxl, jxr, wdp, hdp, bmp, tif, tiff`",
         },
         {
             key: "BatchDOC",
@@ -78,6 +78,7 @@ Item {
             const current = pageList[i]
             const index = infoList.findIndex(info => info.key === current.info.key)
             if(current.info.pluginKey) current.obj.enabled = index >= 0
+            current.infoIndex = index
             if(index >= 0) {
                 current.info = infoList[index]
                 current.infoIndex = index
@@ -94,6 +95,11 @@ Item {
                 info.url = `${info.key}/${info.key}.qml`
             }
         }
+    }
+
+    function isSavedPageAvailable(value) {
+        const key = String(value).replace(/\\/g, "/").split("/").pop()
+        return connector.isPageAvailable(key.endsWith(".qml") ? key.slice(0, -4) : key)
     }
 
     // 创建一个页面的组件类 comp
@@ -125,6 +131,7 @@ Item {
     // 创建并返回一个 infoList[infoIndex] 页面。
     function newPage(infoIndex){
         const info = infoList[infoIndex]
+        if(!info || !connector.isPageAvailable(info.key)) return undefined
         // 实例化逻辑控制器
         let ctrlKey = ""
         if(typeof UmiStartupTrace !== "undefined") UmiStartupTrace.detail("page-controller", "begin", info.key, info.needController ? "controller" : "simple")

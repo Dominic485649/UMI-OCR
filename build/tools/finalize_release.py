@@ -34,6 +34,7 @@ gates = adjacent("release_gate_inputs")
 overlay = adjacent("prepare_cuda_overlay")
 packaging = adjacent("package_tar_xz")
 privacy = adjacent("verify_public_payload")
+gpu_tiers = adjacent("gpu_package_tier")
 
 # Only outputs actually derived by the base/GPU verifier may change. In
 # particular source/LICENSES, notices, source ZIP/JSON/provenance and licenses
@@ -43,7 +44,7 @@ DERIVED_REPORTS = frozenset({
     "cudnn-redistributable.json", "opencv-artifact.json", "ffmpeg-build.json",
     "mpl-components.json", "agpl-integration.json", "cpu-document-gates.json",
     "gpu-e2e-evidence.json", "gpu-startup-evidence.json", "source-delivery.json", "current-source-e2e.json",
-    "RELEASE_EVIDENCE.json", "RELEASE_EVIDENCE.md",
+    "pymupdf-corresponding-source.json", "RELEASE_EVIDENCE.json", "RELEASE_EVIDENCE.md",
 })
 SOURCE_RECORDS = ("source-snapshot.zip", "source-snapshot.json", "source-provenance.json")
 
@@ -336,8 +337,8 @@ def checked_command(command, repo, environment):
         raise FinalizationError("Required release audit/verifier failed; no formal archive was created")
 
 
-def check_report(metadata, kind, binding, release_gates, receipt_hash):
-    report = gates.read_json(metadata / "LICENSES/RELEASE_EVIDENCE.json")
+def check_report(metadata, kind, binding, release_gates, receipt_hash, *, report_root=None):
+    report = gates.read_json((report_root or metadata / "LICENSES") / "RELEASE_EVIDENCE.json")
     if (not isinstance(report, dict) or report.get("artifact_kind") != kind or
             report.get("public_prerelease_allowed") is not True or report.get("local_candidate") is not False or
             report.get("validation_errors") != [] or
@@ -353,6 +354,10 @@ def check_report(metadata, kind, binding, release_gates, receipt_hash):
     statuses = report.get("gates")
     required = {"runtime_vendor", "paddle_models", "cuda", "cudnn", "opencv", "ffmpeg", "mpl",
                 "agpl_nvidia", "cpu_ocr", "document_models", *gates.RELEASE_GATES}
+    # 历史报告可能早于该组件报告；若验证器实际评估，仍要求它通过。
+    if (current.get("validation_scope") != gates.directed319.SCOPE
+            and isinstance(statuses, dict) and "pymupdf_corresponding_source" in statuses):
+        required.add("pymupdf_corresponding_source")
     startup_scope = current.get("validation_scope") == gates.STARTUP_SCOPE
     if kind == "gpu":
         required.add("gpu_ocr_e2e")
@@ -365,6 +370,17 @@ def check_report(metadata, kind, binding, release_gates, receipt_hash):
     elif current.get("validation_scope") == gates.BASE_CAPTURE_SCOPE:
         if kind != "base" or not gates.verified_base_capture_waiver(current):
             raise FinalizationError("The reviewed base-only capture waiver is invalid or belongs to another component")
+    elif current.get("validation_scope") == gates.directed.SCOPE:
+        if current.get("artifact_kind") != kind or not gates.directed.verified_receipt(current):
+            raise FinalizationError("The current directed scope is invalid or belongs to another reviewed product")
+    elif current.get("validation_scope") == gates.directed313.SCOPE:
+        if current.get("artifact_kind") != kind or not gates.directed313.verified_receipt(current):
+            raise FinalizationError("3.1.3定向验收缺少本次精确程序/文案批准或属于其它组件")
+    elif current.get("validation_scope") == gates.directed319.SCOPE:
+        policy_status = "SKIPPED_BY_PROJECT_POLICY" if kind == "base" else "NOT_INCLUDED"
+        if (current.get("artifact_kind") != kind or not gates.directed319.verified_receipt(current)
+                or report.get("mupdf_component_handling") != policy_status):
+            raise FinalizationError("本次封存包验收、批准或组件处理范围不匹配")
     elif current.get("validation_scope", "full") != "full":
         raise FinalizationError("Unknown finalization validation scope")
     if (not isinstance(statuses, dict) or set(statuses) != required or
@@ -398,13 +414,82 @@ def archive_matches(path, files, directories):
         raise FinalizationError("Archive bytes/member set differ from the audited immutable product")
 
 
-def finalize(repo, root, kind, manifest, release_gates, output):
+def register_sealed_r2(repo, root, kind, manifest, release_gates, receipt, output, report_root, existing_archive):
+    """Register this original sealed archive only after fresh formal verification."""
+    if report_root is None or existing_archive is None:
+        raise FinalizationError("本次封存归档必须原地登记并写外置审计，不允许重打包。")
+    root = below(root, repo / "build/staging", "Sealed product")
+    scope = gates.directed319
+    pack_path, pack, _ = scope.sealed(scope.case_root(root), vars(gates))[kind]
+    binding = scope.expected_binding(pack, vars(gates))
+    if (manifest != pack_path or receipt.get("sealed_pack_sha256") != scope.PACKS[kind][2]
+            or receipt.get("authorized_skip") != scope.AUTHORIZED_SKIP
+            or not scope.exact_stage_location(root, pack) or receipt.get("publication_authorized") is not True
+            or not gates._same_binding(receipt["current_source_e2e"].get("binding"), binding)):
+        raise FinalizationError("当期批准输入、产品及原封存清单未绑定。")
+    archive = below(existing_archive, repo / "release", "Approved existing runtime archive")
+    if plain(output) != archive.parent or archive.name != Path(pack["archive"]["archive"]).name:
+        raise FinalizationError("只能登记 release 下原已审的同名运行档。")
+    source_archive = below(Path(pack["correspondingSource"]["archive"]), repo / "build/artifacts", "Approved source archive")
+    report_root = below(report_root, repo / "build/audit", "external report root")
+    if report_root.exists() or not report_root.parent.is_dir():
+        raise FinalizationError("外置审计路径必须全新，且父目录已存在。")
+    seal_hash, release_hash = gates.digest(manifest), gates.digest(release_gates)
+    expected_stage = scope.stage_records(pack)
+
+    def unchanged():
+        files, _ = tree_records(root)
+        if files != expected_stage or gates.digest(manifest) != seal_hash or gates.digest(release_gates) != release_hash:
+            raise FinalizationError("完整封存输入、版本或批准发生变化，不能登记。")
+
+    unchanged()
+    for path, row, members in (
+        (archive, pack["archive"], pack["runtimePayload"]),
+        (source_archive, pack["correspondingSource"], pack["sourceMaterialsPayload"]),
+    ):
+        if path.stat().st_size != row["bytes"] or gates.digest(path) != row["sha256"]:
+            raise FinalizationError("实际归档的长度或摘要发生变化。")
+        parents = {parent.as_posix() for name in members for parent in Path(name).parents if parent != Path('.')}
+        if len(members) != row["files"] or len(parents) + len(members) != row["memberCount"]:
+            raise FinalizationError("实际封存成员不能用现有映射精确核对。")
+        archive_matches(path, members, parents)
+    powershell = shutil.which("pwsh") or shutil.which("pwsh.exe")
+    if not powershell:
+        raise FinalizationError("PowerShell 7 is required for the formal package audit")
+    environment = os.environ.copy()
+    environment["PATH"] = str(Path(sys.executable).parent) + os.pathsep + environment.get("PATH", "")
+    report_root.mkdir()
+    checked_command([
+        powershell, "-NoProfile", "-NonInteractive", "-File", str(repo / "build/windows/Audit-Package.ps1"),
+        "-PackageRoot", str(root), "-Kind", "base" if kind == "base" else "plugin",
+        "-ReleaseGates", str(release_gates), "-RequirePublicRelease", "-ReportRoot", str(report_root / "audit"),
+    ], repo, environment)
+    check_report(root, kind, binding, release_gates, release_hash, report_root=report_root / "audit")
+    unchanged()
+    if gates.digest(archive) != pack["archive"]["sha256"] or gates.digest(source_archive) != pack["correspondingSource"]["sha256"]:
+        raise FinalizationError("归档在正式审核期间发生变化。")
+    result = {"status": "FORMAL_EXISTING_ARCHIVE_REGISTERED", "kind": kind, "version": pack["version"],
+              "archive_sha256": pack["archive"]["sha256"], "source_archive_sha256": pack["correspondingSource"]["sha256"],
+              "frozen_manifest_sha256": seal_hash, "release_gate_input_sha256": release_hash, "uploaded": False}
+    with (report_root / "registered-existing-archive.json").open("x", encoding="utf-8", newline="\n") as stream:
+        json.dump(result, stream, ensure_ascii=False, indent=2)
+        stream.write("\n")
+    return result
+
+
+def finalize(repo, root, kind, manifest, release_gates, output, *, distribution_record=None,
+             report_root=None, existing_archive=None):
     repo = repository(repo)
     manifest = audit_input(repo, manifest, "freeze manifest")
     release_gates = audit_input(repo, release_gates, "release-gates input")
     if manifest == release_gates:
         raise FinalizationError("The freeze manifest is not a publication receipt")
-    root, metadata, summary, _, _ = inspect_product(repo, root, kind, validate_source=True)
+    if manifest.name == "result.json" and manifest.parent.name in {"pack-base", "pack-cu129"}:
+        receipt = gates.read_json(release_gates)
+        if not gates.directed319.requested(receipt, kind) or distribution_record is not None:
+            raise FinalizationError("当期封存登记必须有定向发布输入，不得混用其它分包清单。")
+        return register_sealed_r2(repo, root, kind, manifest, release_gates, receipt, output, report_root, existing_archive)
+    root, metadata, summary, initial_files, initial_directories = inspect_product(repo, root, kind, validate_source=True)
     expected = gates.read_json(manifest)
     if not gates._same_binding(expected, summary):
         raise FinalizationError("Product root/source/payload differs from the reviewed freeze manifest")
@@ -418,6 +503,21 @@ def finalize(repo, root, kind, manifest, release_gates, output):
             not isinstance(receipt.get("current_source_e2e"), dict) or
             not gates._same_binding(receipt["current_source_e2e"].get("binding"), summary["binding"])):
         raise FinalizationError("Release-gates identity/authorization/product binding is invalid")
+    minimal = None
+    if distribution_record is not None:
+        distribution_record = audit_input(repo, distribution_record, "minimal distribution record")
+        minimal = adjacent("prepare_minimal_distribution")
+        distribution = minimal.verify(distribution_record)
+        if (plain(distribution["completeRoot"]) != root
+                or distribution["component"] != ("base" if kind == "base" else "cuda")
+                or distribution["version"] != summary["release_version"]
+                or not distribution.get("sourceUrl")
+                or receipt.get("minimal_distribution_record_sha256") != gates.digest(distribution_record)):
+            raise FinalizationError("最简包、完整外置材料或当次批准绑定不匹配")
+        current_scope = receipt["current_source_e2e"]
+        if (current_scope.get("validation_scope") == gates.directed313.SCOPE
+                and current_scope.get("minimal_distribution", {}).get("sha256") != gates.digest(distribution_record)):
+            raise FinalizationError("最简包与3.1.3批准引用的分包清单不一致")
     output = plain(output)
     allowed = (repo / "release", repo / "build/artifacts")
     if not any(output == directory or directory in output.parents for directory in allowed):
@@ -428,10 +528,24 @@ def finalize(repo, root, kind, manifest, release_gates, output):
         raise FinalizationError("Archive output root is not a directory")
     name = (f"Umi-OCR_v{summary['version_label']}_Windows_x64.tar.xz" if kind == "base" else
             f"Umi-OCR-Plugin_GPU-OCR_v{summary['release_version']}_Windows_x64_CUDA12.6.tar.xz")
+    if kind == "gpu":
+        tier = gpu_tiers.tier(root, "cuda", summary["release_version"])
+        if minimal is not None or tier is not None:
+            name = gpu_tiers.runtime_archive_name("cuda", summary["release_version"], tier)
     archive = plain(output / name)
     integrity = plain(output / (name + ".integrity.json"))
-    if archive.exists() or integrity.exists():
+    if existing_archive is not None:
+        existing_archive = plain(existing_archive)
+        if existing_archive != archive or not archive.is_file():
+            raise FinalizationError("待登记归档必须正是目标目录中已审的同名候选，不接受其它路径")
+    if integrity.exists() or (archive.exists() and existing_archive is None):
         raise FinalizationError("Refusing to overwrite an archive or its integrity report")
+    existing_hash = gates.digest(existing_archive) if existing_archive is not None else None
+    if report_root is not None:
+        report_root = below(report_root, repo / "build/audit", "external report root")
+        if report_root.exists() or not report_root.parent.is_dir() or root in report_root.parents or report_root in root.parents:
+            raise FinalizationError("外置审计目录必须全新，且不能与输入产品重叠")
+        report_root.mkdir()
     frozen_hash, receipt_hash = gates.digest(manifest), gates.digest(release_gates)
 
     def unchanged():
@@ -442,6 +556,10 @@ def finalize(repo, root, kind, manifest, release_gates, output):
         current = inspect_product(repo, root, kind)
         if not gates._same_binding(current[2], summary):
             raise FinalizationError("Source/source records/provenance/payload/static notices changed during finalization")
+        if report_root is not None and (current[3] != initial_files or current[4] != initial_directories):
+            raise FinalizationError("外置报告模式不得改写完整输入中的任何文件或目录")
+        if existing_archive is not None and gates.digest(existing_archive) != existing_hash:
+            raise FinalizationError("已审候选归档在正式核验期间发生变化")
         return current
 
     audit = plain(repo / "build/windows/Audit-Package.ps1")
@@ -455,16 +573,17 @@ def finalize(repo, root, kind, manifest, release_gates, output):
         powershell, "-NoProfile", "-NonInteractive", "-File", str(audit),
         "-PackageRoot", str(root), "-Kind", "base" if kind == "base" else "plugin",
         "-ReleaseGates", str(release_gates), "-RequirePublicRelease",
-    ], repo, environment)
+    ] + (["-ReportRoot", str(report_root / "audit")] if report_root is not None else []), repo, environment)
     unchanged()
     checked_command([
         sys.executable, "-I", "-B", "-S", "-X", "utf8", str(verifier),
         "--repo-root", str(repo), "--staging-root", str(root), "--kind", kind,
         "--cache-root", str(repo / "build/cache"), "--release-gates", str(release_gates),
         "--require-public-release",
-    ], repo, environment)
+    ] + (["--report-root", str(report_root / "verification")] if report_root is not None else []), repo, environment)
     _, _, _, files, directories = unchanged()
-    check_report(metadata, kind, summary["binding"], release_gates, receipt_hash)
+    check_report(metadata, kind, summary["binding"], release_gates, receipt_hash,
+                 report_root=report_root / "verification" if report_root is not None else None)
 
     # Write only to a new private workspace until audit, verifier, immutable
     # checks, and actual archive-byte comparison ALL succeed. Publication uses
@@ -477,12 +596,31 @@ def finalize(repo, root, kind, manifest, release_gates, output):
     temporary = Path(tempfile.mkdtemp(prefix="finalize-", dir=work_parent))
     published = False
     try:
-        packed = temporary / "verified.tar.xz"
-        result = packaging.create_archive(root, packed)
+        packed = existing_archive if existing_archive is not None else temporary / "verified.tar.xz"
+        archive_root = root
+        archive_files, archive_directories = files, directories
+        if minimal is not None:
+            prefix = metadata.relative_to(root).as_posix()
+            prefix = "" if prefix == "." else prefix + "/"
+            mutable = {prefix + "LICENSES/" + name for name in DERIVED_REPORTS}
+            distribution = minimal.verify(distribution_record, mutable=mutable)
+            archive_root = plain(distribution["runtimeRoot"])
+            archive_files = distribution["runtimePayload"]
+            archive_directories = {path.relative_to(archive_root).as_posix() for path in archive_root.rglob("*") if path.is_dir()}
+        result = packaging.verify_archive(packed) if existing_archive is not None else packaging.create_archive(archive_root, packed)
+        if existing_archive is not None:
+            result["registered_existing_archive"] = True
+            result["existing_archive_sha256"] = existing_hash
+        if report_root is not None:
+            result["external_report_root"] = str(report_root)
         current = unchanged()
         if current[3] != files or current[4] != directories:
             raise FinalizationError("Derived reports changed while archiving")
-        archive_matches(packed, files, directories)
+        archive_matches(packed, archive_files, archive_directories)
+        if minimal is not None:
+            minimal.verify(distribution_record, mutable=mutable)
+            result["minimal_distribution_record_sha256"] = gates.digest(distribution_record)
+            result["runtime_root"] = str(archive_root)
         result.update({"archive": str(archive), "root": str(root),
                        "frozen_manifest_sha256": frozen_hash, "release_gate_input_sha256": receipt_hash})
         staged_integrity = temporary / "integrity.json"
@@ -493,14 +631,15 @@ def finalize(repo, root, kind, manifest, release_gates, output):
         plain(output)
         plain(archive)
         plain(integrity)
-        if archive.exists() or integrity.exists():
+        if integrity.exists() or (archive.exists() and existing_archive is None):
             raise FinalizationError("Archive/integrity output appeared during finalization")
         output.mkdir(parents=True, exist_ok=True)
         os.link(staged_integrity, integrity)
         try:
-            # The formal archive is the LAST publication action; every fallible
-            # verification has already finished. link() refuses an existing name.
-            os.link(packed, archive)
+            # 新归档最后无覆盖发布；已有候选模式只登记新的完整性回执，
+            # 仍执行全部门禁和逐成员字节核对，不重编码或改写原归档。
+            if existing_archive is None:
+                os.link(packed, archive)
         except OSError:
             overlay.reject_link(integrity)
             if integrity.samefile(staged_integrity):
@@ -531,8 +670,11 @@ def main(argv=None):
     parser.add_argument("--frozen-manifest", type=Path, required=True)
     parser.add_argument("--release-gates", type=Path)
     parser.add_argument("--output-root", type=Path)
+    parser.add_argument("--distribution-record", type=Path)
+    parser.add_argument("--report-root", type=Path, help="将两轮新审计写入独立目录，保持完整输入只读")
+    parser.add_argument("--existing-archive", type=Path, help="逐成员复核并登记已审同名归档；不跳过任何正式门禁")
     args = parser.parse_args(argv)
-    if args.command == "freeze" and (args.release_gates is not None or args.output_root is not None):
+    if args.command == "freeze" and any(value is not None for value in (args.release_gates, args.output_root, args.report_root, args.existing_archive)):
         parser.error("freeze does not accept publication gates or an archive output")
     if args.command == "finalize" and args.release_gates is None:
         parser.error("finalize requires an explicit --release-gates input")
@@ -541,7 +683,9 @@ def main(argv=None):
             result = freeze(args.repo_root, args.package_root, args.kind, args.frozen_manifest)
         else:
             result = finalize(args.repo_root, args.package_root, args.kind, args.frozen_manifest,
-                              args.release_gates, args.output_root or args.repo_root / "release")
+                              args.release_gates, args.output_root or args.repo_root / "release",
+                              distribution_record=args.distribution_record,
+                              report_root=args.report_root, existing_archive=args.existing_archive)
         print(json.dumps(result, ensure_ascii=False, indent=2))
         return 0
     except (OSError, ValueError, TypeError, KeyError, RuntimeError, zipfile.BadZipFile, tarfile.TarError) as exc:

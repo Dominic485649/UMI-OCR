@@ -5,8 +5,10 @@
 import QtQuick 2.15
 import QtQuick.Controls 2.15
 import "../"
+import "../Sequence.js" as Sequence
 
 Item {
+    id: resultsRoot
     ListModel { id: resultsModel } // OCR结果模型
 
     // ========================= 【对外接口】 =========================
@@ -17,13 +19,7 @@ Item {
 
     // 警告只用于状态栏、提示和通知，绝不混入 OCR 正文或复制内容。
     function resultNotice(res) {
-        const warnings = []
-        const source = Array.isArray(res.warnings) ? res.warnings : (res.warnings ? [res.warnings] : [])
-        for(const warning of source) {
-            if(warning === undefined || warning === null) continue
-            const text = String(typeof warning === "object" ? (warning.message || JSON.stringify(warning)) : warning).trim()
-            if(text && warnings.indexOf(text) < 0) warnings.push(text)
-        }
+        const warnings = Sequence.warnings(res.warnings)
         const partial = res.partial === true && (res.code === 100 || res.code === 101)
         return {
             partial: partial,
@@ -81,9 +77,12 @@ Item {
                 res.title += " | " + (execution.device || qsTr("设备未确认"))
                     + " · " + (execution.model || execution.pluginId || qsTr("模型未确认"))
             }
-            if(typeof res.score === "number" && isFinite(res.score) && res.score > 0) {
+            if(typeof res.score === "number" && isFinite(res.score) && res.score >= 0) {
                 const t2 = res.score.toFixed(2)
                 res.title += " | "+qsTr("置信度 %1").arg(t2)
+            }
+            else if(res.confidenceSupported === false) {
+                res.title += " | " + qsTr("此模型不提供识别置信度")
             }
         }
         // 添加到列表模型
@@ -100,15 +99,31 @@ Item {
             "source": JSON.stringify(res), // 保存原始数据
         })
         historyBytes += JSON.stringify(res).length * 2
-        while(resultsModel.count > 1 && (resultsModel.count > historyLimit || historyBytes > 32*1024*1024)) {
-            historyBytes -= resultsModel.get(0).source.length * 2
-            resultsModel.remove(0)
+        let trimCount = 0, retainedBytes = historyBytes
+        while(resultsModel.count - trimCount > 1 &&
+              (resultsModel.count - trimCount > historyLimit || retainedBytes > 32*1024*1024)) {
+            retainedBytes -= resultsModel.get(trimCount).source.length * 2
+            trimCount++
         }
+        if(trimCount) removeResults(0, trimCount)
         // 自动滚动
         if(autoToBottom) {
             tableView.toBottom()
         }
         return resText
+    }
+
+    // 自动裁剪与手动删除共用预算和选区维护，防止行号重排后误删其他结果。
+    function removeResults(index, count) {
+        if(!Number.isInteger(index) || !Number.isInteger(count) || index < 0 ||
+           count <= 0 || index + count > resultsModel.count) return false
+        for(let i = index; i < index + count; i++) {
+            historyBytes -= resultsModel.get(i).source.length * 2
+        }
+        historyBytes = Math.max(0, historyBytes)
+        resultsModel.remove(index, count)
+        tableMouseArea.onRowsRemoved(index, count)
+        return true
     }
 
     // 搜索一个结果。可传入 title 或 timestamp
@@ -292,6 +307,17 @@ Item {
         function initIndexes() {
             startIndex=startTextIndex=endIndex=endTextIndex=-1
         }
+        function onRowsRemoved(index, count) {
+            const last = index + count - 1
+            const removedEndpoint = (startIndex >= index && startIndex <= last) ||
+                                    (endIndex >= index && endIndex <= last)
+            if(removedEndpoint) initIndexes()
+            else {
+                if(startIndex > last) startIndex -= count
+                if(endIndex > last) endIndex -= count
+            }
+            selectIndex()
+        }
         function selectUpdateAdd() {
             selectUpdate++
             if(selectUpdate > 10000) selectUpdate = 0
@@ -334,7 +360,7 @@ Item {
         }
         // 选中单个文本框
         function selectSingle() {
-            if(endIndex < 0) return
+            if(endIndex < 0 || endIndex >= resultsModel.count) return
             let item = resultsModel.get(endIndex)
             startTextIndex = 0
             endTextIndex = item.resText.length
@@ -356,6 +382,11 @@ Item {
                 selectSingle()
             }
             let [li, lt, ri, rt] = getIndexes()
+            if(li < 0 || ri < 0 || li >= resultsModel.count || ri >= resultsModel.count) {
+                initIndexes()
+                qmlapp.popup.simple(qsTr("记录：无选中文字"), "")
+                return
+            }
             let copyText = ""
             // 选中单个文本块
             if(li === ri) {
@@ -407,7 +438,7 @@ Item {
             const [li, lt, ri, rt] = getIndexes()
             if(li < 0 || ri < 0) return
             const l = ri-li+1
-            resultsModel.remove(li, l)
+            resultsRoot.removeResults(li, l)
             initIndexes() // 重设 Index
             qmlapp.popup.simple(qsTr("删除%1条记录").arg(l), "")
         }

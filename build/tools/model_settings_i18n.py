@@ -66,6 +66,8 @@ def python_templates(path):
         implicit_error = path.name in {"asset_paths.py", "worker.py"} and name in {"RuntimeError", "ValueError", "TimeoutError", "OSError"}
         if (name in translation_names | {"BudgetError", "_progress"} or implicit_error) and isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, str):
             result.add(node.args[0].value)
+        if path.name == "cuda_runtime_check.py" and name == "fail" and len(node.args) > 1 and isinstance(node.args[1], ast.Constant) and isinstance(node.args[1].value, str):
+            result.add(node.args[1].value)
         if name == "option":
             for index in (0, 2):
                 if len(node.args) > index and isinstance(node.args[index], ast.Constant) and isinstance(node.args[index].value, str):

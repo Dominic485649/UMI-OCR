@@ -25,6 +25,7 @@ Window {
     property bool isMainWindowTop: false
     onIsMainWindowTopChanged: Qt.callLater(() => theme.manager.syncNativeTitleBar())
     onVisibleChanged: { if(visible) Qt.callLater(() => theme.manager.syncNativeTitleBar()) }
+    onVisibilityChanged: Qt.callLater(qmlapp.showUiUnlockPrompt)
     flags: Qt.Window | Qt.CustomizeWindowHint | Qt.WindowTitleHint | Qt.WindowSystemMenuHint 
         | Qt.WindowMinMaxButtonsHint | Qt.WindowCloseButtonHint | (isMainWindowTop?Qt.WindowStaysOnTopHint:0)
 
@@ -73,6 +74,26 @@ Window {
         property alias systemTray: systemTray
         property alias mainWin: mainWin
         readonly property bool enabledEffect: true // 美化效果固定开启
+        property bool uiUnlockPromptShown: false
+
+        function showUiUnlockPrompt() {
+            if(uiUnlockPromptShown || !mainWindowRoot.visible || mainWindowRoot.visibility === Window.Minimized
+                    || typeof UmiUiUnlock === "undefined" || !UmiUiUnlock.needsPrompt) return
+            uiUnlockPromptShown = true
+            popup.dialog(qsTr("文档解析界面未解锁"),
+                qsTr("你可以捐赠支持项目，也可以通过配置文件免费解锁。"), donate => {
+                    if(donate) {
+                        Qt.openUrlExternally("https://afdian.com/a/dominic485649")
+                    } else {
+                        popup.message(qsTr("通过配置文件解锁"),
+                            qsTr("退出 Umi-OCR 后，用文本编辑器打开以下文件。\n%1\n把首行的 uiUnlock=false 改为 uiUnlock=true，保存后重新启动。").arg(UmiUiUnlock.settingsFile))
+                    }
+                }, "", {
+                    yesText: qsTr("前往爱发电"),
+                    noText: qsTr("查看配置解锁方法"),
+                    memoryId: "document-ui-unlock"
+                })
+        }
 
         Component.onCompleted: {
             // 延时加载标签页；观测关闭时不创建任何计时对象。

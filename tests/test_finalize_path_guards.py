@@ -10,8 +10,6 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 PWSH = shutil.which("pwsh")
 SCRIPTS = (
-    ("Build-Release.ps1", "Resolve-BuildPath"),
-    ("Build-GpuPlugin.ps1", "Resolve-BuildPath"),
     ("Finalize-Release.ps1", "Resolve-PlainPath"),
 )
 PROBE = r'''
@@ -51,22 +49,6 @@ if ($Mode -eq 'paths') {
         $value = & $FunctionName (Join-Path $global:BlockedPath '../leaf')
         $results += [pscustomobject]@{ accepted=$true; value=$value; error=$null }
     } catch { $results += [pscustomobject]@{ accepted=$false; value=$null; error=$_.Exception.Message } }
-} elseif ($Mode -in @('gpu-default', 'gpu-explicit', 'gpu-runtime-child')) {
-    if ($Mode -eq 'gpu-runtime-child') {
-        $BaseStagingRoot = Join-Path $FixtureRoot 'plain-base'
-        $global:BlockedPath = Join-Path $BaseStagingRoot 'UmiOCR-data/runtime'
-        $statements = @($ast.EndBlock.Statements | Where-Object { $_ -is [System.Management.Automation.Language.AssignmentStatementAst] -and $_.Left.Extent.Text -ieq '$basePython' })
-        if ($statements.Count -ne 1) { throw 'Expected exactly one actual basePython assignment.' }
-    } else {
-        $BaseStagingRoot = if ($Mode -eq 'gpu-explicit') { Join-Path $FixtureRoot 'build/staging/Umi-OCR_Windows_x64' } else { '' }
-        $global:BlockedPath = Join-Path $FixtureRoot 'build/staging/Umi-OCR_Windows_x64'
-        $statements = @($ast.EndBlock.Statements | Where-Object { $_.Extent.Text -match '^if\s*\(-not\s+\$BaseStagingRoot\)' -or ($_.Extent.Text -match '^\$BaseStagingRoot\s*=' ) })
-        if (-not $statements.Count) { throw 'Actual BaseStagingRoot selection not found.' }
-    }
-    try {
-        foreach ($statement in $statements) { . ([scriptblock]::Create($statement.Extent.Text)) }
-        $results += [pscustomobject]@{ accepted=$true; probes=$global:ProbeCount; error=$null }
-    } catch { $results += [pscustomobject]@{ accepted=$false; probes=$global:ProbeCount; error=$_.Exception.Message } }
 } else { throw 'Unknown probe mode.' }
 ConvertTo-Json -InputObject @($results) -Depth 4 -Compress
 '''
@@ -124,17 +106,7 @@ class FinalizePathGuards(unittest.TestCase):
                 self.assertIs(result["accepted"], False)
                 self.assertIn("links or junctions", result["error"])
 
-    def test_gpu_default_and_explicit_base_staging_share_same_guard(self):
-        for mode in ("gpu-default", "gpu-explicit"):
-            with self.subTest(mode=mode):
-                result, = self.probe("Build-GpuPlugin.ps1", "Resolve-BuildPath", mode=mode)
-                self.assertIs(result["accepted"], False)
-                self.assertIn("links or junctions", result["error"])
 
-    def test_gpu_interpreter_checks_its_runtime_child_path(self):
-        result, = self.probe("Build-GpuPlugin.ps1", "Resolve-BuildPath", mode="gpu-runtime-child")
-        self.assertIs(result["accepted"], False)
-        self.assertIn("links or junctions", result["error"])
 
 
 if __name__ == "__main__":

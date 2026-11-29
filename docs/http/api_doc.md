@@ -71,7 +71,6 @@ URL：`/api/doc/get_options`
 
 ```json
 {
-    "ocr.preset": {"type":"enum", "default":"accuracy"},
     "ocr.detModel": {"type":"enum", "default":"PP-OCRv6_medium"},
     "ocr.recModel": {"type":"enum", "default":"PP-OCRv6_medium"},
     "ocr.docOrientation": {"type":"boolean", "default":true},
@@ -115,7 +114,7 @@ URL：`/api/doc/get_options`
 
 | 键                      | 默认值                        | 类型/范围 | 说明 |
 | ----------------------- | ----------------------------- | --------- | ---- |
-| `ocr.preset`            | `"accuracy"`                  | `speed` / `balanced` / `accuracy` / `custom` | 主动选预设会覆盖受管值；自定义任一受管值时传 `custom`。 |
+| `ocr.preset`（仅旧输入兼容） | 不传则不展开 | `speed` / `balanced` / `accuracy` / `custom` | 当前查询不返回此项，GUI 不显示；前三种旧值覆盖受管字段，自定义参数请用 `custom` 或不传。 |
 | `ocr.detModel`          | `"PP-OCRv6_medium"`           | 固定枚举 | 当前 PP-OCRv6 CUDA 插件固定使用 medium 检测模型。 |
 | `ocr.recModel`          | `"PP-OCRv6_medium"`           | 固定枚举 | 当前 PP-OCRv6 CUDA 插件固定使用统一多语言模型，不提供识别语言包参数。 |
 | `ocr.docOrientation`    | `true`                        | 布尔 | 文档方向分类。 |
@@ -311,12 +310,12 @@ URL：`/api/doc/download`
 - **file_types** ：数组，每一项为字符串。只填写一个值时，返回单个文件的下载链接。填写多个值时，返回单个zip压缩包下载链接，其中打包了多个文件。
     - `"pdfLayered"` （默认）：双层可搜索PDF。
     - `"pdfOneLayer"` ：单层纯文本PDF。
-    - `"txt"` ：带页数等信息的txt文件。
-    - `"txtPlain"` ：只含识别文本的txt文件。
+    - `"md"` ：Markdown 图文文件，推荐使用。
+    - `"txt"`、`"txtPlain"` ：仅供旧客户端兼容。自 3.1.2 起，两者都是与 `md` 相同的 UTF-8 Markdown，扩展名为 `.md.txt`，不再生成另一份纯文本；同时请求这两个别名只生成一个兼容文件。
     - `"jsonl"` ：与 `result` 接口， `format="dict"` 的格式类似。每行为一个json对象。
     - `"csv"` ：表格，每行为一页的识别文本。
 - **ignore_blank** ：布尔值。是否忽略空页（没有文字的页数）。
-  - `true` （默认）：如 txt、csv 等文件中，会跳过空页。
+  - `true` （默认）：如 Markdown、CSV 等文件中，会跳过空页。
   - `false` ：不跳过空页，文件中空页的内容记为空字符串。
 > 注： Umi-OCR `v2.1.4` 及以前的版本， `ignore_blank` 参数存在问题，请使用最新版本。
 

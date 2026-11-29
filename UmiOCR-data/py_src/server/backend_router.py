@@ -5,6 +5,13 @@ from dataclasses import dataclass
 
 from ..mission.backend_runtime import BackendRuntime, BackendBusy, flatten_options
 from ..plugins_controller.capabilities import getCapabilityRegistry
+from ..plugins_controller.manifest import retiredOcrReason
+
+
+def _unsupported(backend_id):
+    retired = retiredOcrReason(backend_id)
+    return ValueError(tr('UNSUPPORTED_CAPABILITY：{reason}', reason=retired) if retired else
+                      tr('UNSUPPORTED_CAPABILITY：插件未启用或不提供所需能力。'))
 
 
 @dataclass
@@ -36,7 +43,7 @@ def backend_options(capability, backend_id="current"):
         return deepcopy(manager.getLocalOptions())
     registry = getCapabilityRegistry(capability)
     if not isinstance(backend_id, str) or not registry or not registry.has(backend_id):
-        raise ValueError(tr('UNSUPPORTED_CAPABILITY：插件未启用或不提供所需能力。'))
+        raise _unsupported(backend_id)
     return deepcopy(registry.localOptions(backend_id))
 
 
@@ -70,7 +77,7 @@ def select_backend(capability, backend_id="current", *, isolated=False):
         return BackendSelection(manager, resolved, config, local_options=deepcopy(manager.getLocalOptions()))
     registry = getCapabilityRegistry(capability)
     if not registry or not registry.has(resolved):
-        raise ValueError(tr('UNSUPPORTED_CAPABILITY：插件未启用或不提供所需能力。'))
+        raise _unsupported(resolved)
     if not config:
         config = {key: item.get("default") for key, item in
                   flatten_options(registry.globalOptions(resolved) or {}).items()}

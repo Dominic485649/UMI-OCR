@@ -22,6 +22,7 @@ import zipfile
 from typing import Callable, Iterable
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import gpu_package_tier as gpu_tiers
 import prepare_cuda_overlay as cuda_overlay
 
 
@@ -229,11 +230,13 @@ def prepare_cuda(complete: Path, target: Path, version: str) -> None:
         raise PreparationError(str(exc)) from exc
 
 
-def product_name(version: str, label: str, product: str, plugin_id: str | None = None) -> str:
+def product_name(version: str, label: str, product: str, plugin_id: str | None = None, *, gpu_tier=None) -> str:
     suffix = f"-{label}" if label else ""
     if product == "base":
         return f"Umi-OCR_v{version}{suffix}_Windows_x64"
     if product == "cuda":
+        if gpu_tier is not None:
+            return f"Umi-OCR-Plugin_v{version}{suffix}_Windows_x64_CUDA{gpu_tiers.variant_suffix(gpu_tier)}"
         return f"Umi-OCR-Plugin_GPU-OCR_v{version}{suffix}_Windows_x64_CUDA12.6"
     safe_id = plugin_id or product
     return f"Umi-OCR-Plugin_{safe_id}_v{version}{suffix}_Windows_x64"
@@ -246,6 +249,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--complete-root", type=Path, default=None)
     parser.add_argument("--products-root", type=Path, default=None)
     parser.add_argument("--label", default="local-candidate")
+    parser.add_argument("--distribution-layout", choices=("minimal", "complete"), default="minimal")
     parser.add_argument(
         "--product", action="append", choices=("base", "cuda"),
         help="public products to create; repeat --product (default: base and cuda)",
@@ -280,10 +284,12 @@ def main(argv: list[str] | None = None) -> int:
         report = products_root / "prepared-products.json"
         ensure_new(report, description="prepared-products report")
         versions = {"base": version}
+        cuda_tier = None
         if "cuda" in selected:
             versions["cuda"] = safe_component(version_from_about(complete / "UmiOCR-data/plugins" / cuda_overlay.PLUGIN_ID / "umi-plugin.json"))
+            cuda_tier = gpu_tiers.tier(complete, "cuda", versions["cuda"])
         for product in selected:
-            ensure_new(products_root / product_name(versions[product], label, product), description=f"{product} product")
+            ensure_new(products_root / product_name(versions[product], label, product, gpu_tier=cuda_tier), description=f"{product} product")
         for plugin_id, _ in optional:
             ensure_new(products_root / product_name(version, label, "optional", plugin_id), description="optional product")
         products_root.mkdir(parents=True, exist_ok=True)
@@ -298,7 +304,7 @@ def main(argv: list[str] | None = None) -> int:
 
         for product in selected:
             product_version = versions[product]
-            target = ensure_new(products_root / product_name(product_version, label, product), description=f"{product} product")
+            target = ensure_new(products_root / product_name(product_version, label, product, gpu_tier=cuda_tier), description=f"{product} product")
             if product == "base":
                 prepare_base(complete, target)
                 expected_source = complete
@@ -320,7 +326,14 @@ def main(argv: list[str] | None = None) -> int:
                 "files": len(actual),
                 "sha256": hashlib.sha256(json.dumps(actual, sort_keys=True).encode("utf-8")).hexdigest(),
             }
-            print(f"Independent product verified: {target.name}", flush=True)
+            if args.distribution_layout == "minimal":
+                import prepare_minimal_distribution as minimal
+                runtime_target = target.with_name(target.name + "-runtime")
+                distribution_record = products_root / (target.name + "-distribution.json")
+                minimal.prepare(target, runtime_target, product, distribution_record)
+                result["products"][product].update(path=str(runtime_target), complete_path=str(target),
+                                                  distribution_record=str(distribution_record))
+            print(f"Independent product verified: {result['products'][product]['path']}", flush=True)
 
         for plugin_id, source in optional:
             target = ensure_new(products_root / product_name(version, label, "optional", plugin_id), description=f"optional plugin {plugin_id} product")

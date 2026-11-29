@@ -58,6 +58,18 @@ class BackendRouterTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 backend_router.select_backend("document", "ocr-only")
 
+    def test_retired_explicit_ids_are_not_redirected_to_winml(self):
+        current = types.SimpleNamespace(_api=None, _apiKey="win32_PaddleOCRv6_WinML", _deferAdmissions=False)
+        registry = types.SimpleNamespace(has=lambda key: key == current._apiKey)
+        with patch.object(backend_router, "current_manager", return_value=current), \
+             patch.object(backend_router, "getCapabilityRegistry", return_value=registry):
+            for plugin_id in ("win32_PaddleOCRv6_CPU", "win32_PaddleOCRv6_CUDA"):
+                for entry in (backend_router.select_backend, backend_router.backend_options):
+                    with self.subTest(plugin_id=plugin_id, entry=entry.__name__), \
+                         self.assertRaisesRegex(ValueError, f"UNSUPPORTED_CAPABILITY.*{plugin_id}.*Windows ML"):
+                        entry("ocr", plugin_id)
+        self.assertEqual(current._apiKey, "win32_PaddleOCRv6_WinML")
+
 
 if __name__ == "__main__":
     unittest.main()

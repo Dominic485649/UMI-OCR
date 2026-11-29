@@ -7,14 +7,14 @@
 - `GET /api/backends` 返回已启用的 OCR/document 后端列表，不代表已完成 GPU 健康检查。
 - `GET /api/document/get_options?backendId=current` 返回结构化文档参数。
 - `backendId` 为 `current` 时，在接纳任务时冻结当前 document 后端及有效配置。也可以显式指定已启用插件 ID。
-- 请求选择不会改变 GUI 模型。实际模型资源在 GUI/HTTP/预热之间串行复用，不为每个请求启动重复 CUDA worker。
+- 请求选择不会改变 GUI 模型。实际模型资源在 GUI/HTTP/预热之间串行复用。3.2.0 PaddleVL 版面走 Windows ML，区域识别使用共享 llama.cpp 服务；Spotting 不加载版面模型。
 - 只提供 OCR 能力的插件不能冒充结构化文档后端。
 
 ## 上传与执行
 
 `POST /api/document/upload` 使用 multipart/form-data：
 
-- `file`：PDF 或支持的图片。
+- `file`：PDF，或与图片 OCR 共用的 JPG/JPE/JPEG/JFIF、PNG、WebP、AVIF、JXL、JXR/WDP/HDP、BMP、TIF/TIFF 图片（后缀不区分大小写）。图片统一处理 EXIF 方向及透明白底；TIFF 保留逐帧／页范围，其他多帧图片与图片 OCR 一样取首帧。格式能力仍受文件、解码像素及时间预算约束，损坏或超限输入会明确失败。
 - `json`：以下 JSON 对象，可省略。
 
 ```json
@@ -69,7 +69,9 @@
 {"jobId": "上传返回的任务ID", "format": "zip"}
 ```
 
-`format` 支持 `txt`、`md`、`json`、`zip`。结束后可下载完整或部分结果，正文不混入警告。仅完成部分页时，文本按原页号排序导出；JSON 保留部分标记和逐页结果。ZIP 内 Markdown 和 JSON 的资源地址均改为归档内的相对路径。
+`format` 支持 `md`、`json`、`zip`，以及仅供 HTTP 兼容的 `txt`。`md` 返回 `document.md`；`txt` 返回与 `md` 字节完全相同的 UTF-8 Markdown，MIME 为 `text/plain`，文件名为 `document.md.txt`，不再是独立纯文本生成器。默认 ZIP 只包含 `document.md`、`document.json` 与资源，不附送 TXT。
+
+结束后可下载完整或部分结果，正文不混入警告。仅完成部分页时，Markdown 按原页号排序导出；JSON 保留部分标记和逐页结果。ZIP 内 Markdown 和 JSON 的资源地址均改为归档内的相对路径。结果中的 `text` 字段及旧接口 `format=text` 仍保留，不受文件格式迁移影响。
 
 结果中的图片通过 `/api/document/assets/<jobId>/<assetId>` 返回。资源 ID 由宿主为当前任务生成，不接受客户端本地路径，不开放其他任务或模型目录。未知资源返回 404。
 
@@ -77,7 +79,7 @@
 
 ## 旧接口兼容
 
-`/api/ocr` 和旧 `/api/doc/*` 的既有响应结构保留。两者增加显式 `backendId` 选择入口；旧文档通过 multipart 表单的 `backendId` 字段指定后端，`json` 仍为既有扁平 options。
+`/api/ocr` 和旧 `/api/doc/*` 的既有响应结构保留。旧文档通过 multipart 表单的 `backendId` 字段指定后端，`json` 仍为既有扁平 options。3.2.0 显式指定退役的 `win32_PaddleOCRv6_CPU` 或 `win32_PaddleOCRv6_CUDA` 会返回 `UNSUPPORTED_CAPABILITY`，不会静默换到 WinML。
 
 旧 `/api/doc/*` 仍是分页渲染/提图后执行文字 OCR，不返回这里的版面、表格、公式与结构化资源协议。旧 `ocr.preset` 只在 HTTP 兼容边界展开，不恢复 GUI 的识别预设。
 

@@ -39,7 +39,7 @@ Item {
             yesText = argd.yesText
         if(argd.hasOwnProperty("noText"))
             noText = argd.noText
-        messageWin.showDialog(title, msg, callback, yesText, noText, type)
+        messageWin.showDialog(title, msg, callback, yesText, noText, type, argd.memoryId || "")
     }
 
     // 双选项对话窗，带倒计时，结束后调用确定按钮

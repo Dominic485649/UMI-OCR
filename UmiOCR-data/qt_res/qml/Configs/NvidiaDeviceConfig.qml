@@ -5,6 +5,7 @@ import "../Widgets"
 
 ConfigItemComp {
     id: deviceItem
+    hasEditor: true
     property var deviceSnapshot: qmlapp.globalConfigs.cudaDeviceSnapshot
     property var deviceOptions: []
     property string discoveryText: {
@@ -51,7 +52,10 @@ ConfigItemComp {
         anchors.right: refreshButton.left
         anchors.rightMargin: size_.smallSpacing
         anchors.margins: 1
-        width: parent.width * 0.5 - refreshButton.width - size_.smallSpacing
+        anchors.topMargin: deviceItem.editorTopInset + 1
+        width: Math.max(0, (deviceItem.alignedEditor
+                            ? refreshButton.x - deviceItem.editorLeft
+                            : parent.width * 0.5 - refreshButton.width) - size_.smallSpacing)
         model: []
         onActivated: function(index) {
             const option = deviceOptions[index]
@@ -132,6 +136,7 @@ ConfigItemComp {
         id: refreshButton
         objectName: "nvidiaDeviceRefresh"
         anchors.top: parent.top
+        anchors.topMargin: deviceItem.editorTopInset
         anchors.bottom: parent.bottom
         anchors.right: parent.right
         width: size_.line * 1.5

@@ -3,6 +3,10 @@
 # ===============================================
 
 from copy import deepcopy
+import math
+from pathlib import Path
+
+from ..utils.image_formats import IMAGE_SUFFIXES, check_document_file
 
 from PySide6.QtCore import QObject, Slot, Signal
 from PySide6.QtGui import QPixmap, QImage
@@ -62,6 +66,20 @@ class DocPreviewConnector(QObject):
             return
         info = {"path": path, "page": page + 1, "pageCount": 0, "error": ""}
         try:
+            if Path(path).suffix.lower() in IMAGE_SUFFIXES:
+                from ..document.image_input import image_frame
+                self._closePreviewDoc()
+                frame, count = image_frame(path, page)
+                try:
+                    info.update(pageCount=count, width=frame.width, height=frame.height, coordinateSpace="image-pixels")
+                    CallFunc.now(self._deliverPreviewInfo, revision, dict(info))
+                    image = QImage(frame.tobytes(), frame.width, frame.height, frame.width * 3,
+                                   QImage.Format.Format_RGB888).copy()
+                finally:
+                    frame.close()
+                CallFunc.now(self._deliverPreview, revision, image, page, 1)
+                return
+            check_document_file(path)
             key = (session, path, password)
             if key != self._previewKey:
                 self._closePreviewDoc()
@@ -78,12 +96,15 @@ class DocPreviewConnector(QObject):
             CallFunc.now(self._deliverPreviewInfo, revision, dict(info))
             if page < 0 or page >= doc.page_count:
                 raise ValueError(f"页数 {page} 超出范围 0-{doc.page_count} 。")
-            rect = doc[page].rect
+            from ..document.image_input import check_size
+            pdf_page = doc[page]
+            rect = pdf_page.rect
             width, height = abs(rect[2] - rect[0]), abs(rect[3] - rect[1])
             minimum = min(width, height)
             zoom = MinSize / max(minimum, 1) if minimum < MinSize else 1
+            check_size(math.ceil(width * zoom), math.ceil(height * zoom))
             matrix = fitz.Matrix(zoom, zoom) if zoom != 1 else fitz.Identity
-            pixmap = doc[page].get_pixmap(matrix=matrix)
+            pixmap = pdf_page.get_pixmap(matrix=matrix)
             samples = pixmap.samples
             # 跨线程交付必须复制外部 samples；QPixmap 和图片缓存只在主线程创建。
             image = QImage(
@@ -136,7 +157,9 @@ class DocPreviewConnector(QObject):
                 )
 
         msnInfo = {"argd": argd, "onGet": _onGet, "onEnd": _onEnd}
-        MissionDOC.addMission(msnInfo, path, (page, page), password=password)
+        response = MissionDOC.addMission(msnInfo, path, (page, page), password=password)
+        if isinstance(response, str) and response.startswith("[Error]"):
+            _onEnd(msnInfo, response)
 
     def _deliverOcr(self, revision, renderRevision, path, page, res):
         if revision != self._ocrRevision or renderRevision != self._renderRevision:

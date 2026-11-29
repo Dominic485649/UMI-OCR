@@ -9,7 +9,8 @@ import time
 from .batch_runtime import Attempt, BatchPage, OutputSession
 from ..mission.mission_doc import MissionDOC
 from ..utils import utils
-from ..ocr.output import Output
+from ..utils.image_formats import DocumentFileBudgetError, check_document_file
+from ..ocr.output import Output, ui_output_factories
 
 
 class BatchDOC(BatchPage):
@@ -40,7 +41,7 @@ class BatchDOC(BatchPage):
         name = name.replace("%name", os.path.splitext(os.path.basename(path))[0])
         if not utils.allowedFileName(name):
             raise ValueError(f"输出文件名【{name}】含有不允许的字符。")
-        # 所有格式共享完整 attempt UUID，包含首轮，禁止覆盖旧尝试的 TXT/CSV。
+        # 所有格式共享完整 attempt UUID，包含首轮，禁止覆盖旧尝试的 Markdown/CSV。
         if attempt_id:
             name += "." + attempt_id
         output_argd = {
@@ -49,8 +50,7 @@ class BatchDOC(BatchPage):
             "ignoreBlank": argd["mission.ignoreBlank"], "originPath": path, "password": password,
             "attemptPrefix": bool(attempt_id),
         }
-        factories = [(key[len("mission.filesType."):], Output[key[len("mission.filesType."):]])
-                     for key, enabled in argd.items() if key.startswith("mission.filesType.") and enabled]
+        factories = ui_output_factories(argd, registry=Output)
         return OutputSession(factories, output_argd)
 
     def _advance(self):
@@ -81,10 +81,13 @@ class BatchDOC(BatchPage):
             start, end, count = metadata["range_start"], metadata["range_end"], metadata["page_count"]
             if start < 1 or end < start or end > count:
                 raise ValueError("识别页码范围不合法。")
+            check_document_file(metadata["path"])
             context.session = self._initOutputList(context.argd, metadata["path"], [start, end], count,
                                                    metadata["password"], context.attempt_id)
             if context.session.errors:
                 error = "[Error] " + "\n".join(context.session.errors)
+        except DocumentFileBudgetError as exc:
+            error = f"[Error] {metadata['path']}：{exc}"
         except Exception as exc:
             error = f"[Error] 无法创建输出器：{exc}"
         if context.cancelled.is_set():

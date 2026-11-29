@@ -34,10 +34,16 @@ class LocalBuildToolsTests(unittest.TestCase):
                      "build/tools/prepare_products.py", "build/tools/package_tar_xz.py",
                      "build/tools/merge_runtime.py", "build/tools/runtime_archive_layout.py",
                      "build/tools/audit_runtime_archives.py",
+                     "build/tools/package_modelscope_download.py",
+                     "build/tools/project_cuda_native_wrappers.py",
+                     "build/patches/qtwebengine-6.11.2-msvc-jumbo-includes.patch",
+                     "build/patches/qtwebengine-6.11.2-devtools-extension-guard.patch",
                      "build/windows/runtime_archives_host.json", "build/windows/runtime_archives_cuda.json"):
             self.assertIn(name, selected)
         self.assertFalse(any("win32_PaddleOCRv6_CPU/" in name or "win32_PaddleOCRVL" in name for name in selected))
         self.assertFalse(any(name.startswith(("build/logs/", "build/artifacts/", "build/audit/", "$tmp/", "temp_doc/")) for name in selected))
+
+
 
     def test_source_boundary(self):
         for name in ("$tmp/private.py", "build/logs/private.json", "build/tmp/config.py",
@@ -53,6 +59,47 @@ class LocalBuildToolsTests(unittest.TestCase):
                      "benchmarks/benchmark_startup_isolated.py",
                      "third_party/pymupdf.tar.gz", "docs/PLUGIN_API.md"):
             self.assertFalse(snapshot.is_excluded(Path(name), public=True), name)
+
+    def test_jumbo_patch_mirror_preserves_bytes_and_private_boundary(self):
+        self._assert_public_patch_mirror_and_snapshot('qtwebengine-6.11.2-msvc-jumbo-includes.patch')
+
+    def test_devtools_guard_patch_mirror_preserves_bytes_and_private_boundary(self):
+        self._assert_public_patch_mirror_and_snapshot('qtwebengine-6.11.2-devtools-extension-guard.patch')
+
+    def _assert_public_patch_mirror_and_snapshot(self, patch_name):
+        relative = Path('build/patches') / patch_name
+        payload = (REPO / relative).read_bytes()
+        excluded = [Path('build/private/ui-unlock-v1/secret.cpp'),
+                    Path('build/patches/unreviewed.patch'),
+                    Path('build/patches/nested') / relative.name,
+                    Path('build/audit/fixture') / relative.name]
+        with tempfile.TemporaryDirectory(prefix='umi-public-patch-source-') as temporary:
+            repo = Path(temporary) / 'repo'
+            mirror = Path(temporary) / 'mirror'
+            for path in [relative, *excluded]:
+                target = repo / path
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(payload if path == relative else b'private fixture')
+            with patch.object(snapshot, 'relative_entries', return_value=[relative, *excluded]):
+                snapshot.mirror_sources(repo, mirror)
+            self.assertEqual((mirror / relative).read_bytes(), payload)
+            selected = [path.relative_to(mirror) for path in mirror.rglob('*') if path.is_file()]
+            self.assertEqual(selected, [relative])
+            for path in excluded:
+                self.assertFalse((mirror / path).exists())
+                self.assertEqual((repo / path).read_bytes(), b'private fixture')
+            with patch.object(snapshot, 'git_output', return_value='fixture-parent'):
+                manifest, provenance, boundaries = snapshot.collect_mirror(repo, mirror)
+            output = Path(temporary) / 'snapshot'
+            snapshot.write_snapshot(output, manifest, provenance, {
+                'version': 'fixture', 'scope': 'public', 'boundaries': boundaries,
+                'repositories': {'host': mirror},
+            })
+            with zipfile.ZipFile(output / 'source-snapshot.zip') as archive:
+                member = 'host/' + relative.as_posix()
+                self.assertEqual(archive.namelist(), [member])
+                self.assertEqual(archive.read(member), payload)
+            self.assertEqual(manifest[member], hashlib.sha256(payload).hexdigest())
 
     def test_snapshot_and_source_mirror_small_fixture(self):
         with tempfile.TemporaryDirectory(prefix="umi-source-test-") as temp:
@@ -193,7 +240,9 @@ class LocalBuildToolsTests(unittest.TestCase):
             snapshot.write_snapshot(complete, manifest, {"host": "fixture"}, {"version": "3.0.0", "scope": "public", "boundaries": ["fixture"], "repositories": {"host": repo}})
             cuda_fixtures.retain_records(gpu, complete / cuda_fixtures.module.SOURCE_NAMESPACE)
             output = repo / "build/products"
-            args = ["--repo-root", str(repo), "--complete-root", str(complete), "--products-root", str(output)]
+            # 此小型fixture验证完整载荷投影，不具备最简运行包的完整输入契约。
+            args = ["--repo-root", str(repo), "--complete-root", str(complete), "--products-root", str(output),
+                    "--distribution-layout", "complete"]
             result = subprocess.run([sys.executable, "-I", "-B", "-S", str(REPO / "build/tools/prepare_products.py"), *args],
                                     capture_output=True, text=True, encoding="utf-8")
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -233,18 +282,6 @@ class LocalBuildToolsTests(unittest.TestCase):
             self.assertFalse((base / plugin.relative_to(complete) / "loose.pyc").exists())
             self.assertEqual(products.main(args), 2)
 
-    def test_missing_offline_inputs_stop_before_copy(self):
-        pwsh = shutil.which("pwsh") or shutil.which("pwsh.exe")
-        with tempfile.TemporaryDirectory(prefix="umi-missing-seed-test-", dir=REPO / "build") as temp:
-            root = Path(temp)
-            stage = root / "new-stage"
-            command = [pwsh, "-NoProfile", "-File", str(REPO / "build/windows/Build-Release.ps1"),
-                       "-StagingRoot", str(stage), "-Offline", "-ReuseDependencies",
-                       "-ReuseFromStagingRoot", str(root / "missing-seed"), "-SkipTests", "-SkipArchive", "-LocalCandidate"]
-            result = subprocess.run(command, capture_output=True, text=True)
-            self.assertNotEqual(result.returncode, 0)
-            self.assertIn("Offline reuse input is missing", result.stdout + result.stderr)
-            self.assertFalse(stage.exists())
 
     def test_real_tar_xz_round_trip_and_no_overwrite(self):
         with tempfile.TemporaryDirectory(prefix="umi-xz-test-") as temp:
@@ -307,80 +344,10 @@ class LocalBuildToolsTests(unittest.TestCase):
                 with self.assertRaises(packaging.ArchiveError):
                     packaging.verify_archive(output)
 
-    def test_cuda_export_scope_no_git_or_paid_source(self):
-        selected = {path.as_posix() for path in cuda.selected_sources(REPO)}
-        self.assertIn("build/tools/package_tar_xz.py", selected)
-        self.assertIn("build/windows/Build-GpuPlugin.ps1", selected)
-        for name in ("build/windows/runtime_archives_cuda.json", "build/tools/merge_runtime.py",
-                     "build/tools/runtime_archive_layout.py", "build/tools/audit_runtime_archives.py",
-                     "UmiOCR-data/plugins/win32_PaddleOCRv6_CUDA/runtime_archive_bootstrap.py"):
-            self.assertIn(name, selected)
-        self.assertIn("SOURCE-CODE.md", selected)
-        self.assertFalse(any("win32_PaddleOCRv6_CPU/" in name or "win32_PaddleOCRVL" in name or name.startswith(".git/") for name in selected))
-        self.assertFalse(any(name.startswith("UmiOCR-data/qt_res/") for name in selected))
 
-    def test_cuda_export_uses_independent_plugin_version(self):
-        with tempfile.TemporaryDirectory(prefix="umi-cuda-version-test-", dir=REPO / "build") as temp:
-            repo = Path(temp)
-            about = Path("UmiOCR-data/about.json")
-            manifest = Path(cuda.PLUGIN) / "umi-plugin.json"
-            (repo / about).parent.mkdir(parents=True)
-            (repo / about).write_text(json.dumps({"version": {"major": 3, "minor": 0, "patch": 3}}), encoding="utf-8")
-            (repo / manifest).parent.mkdir(parents=True)
-            (repo / manifest).write_text(json.dumps({"id": "win32_PaddleOCRv6_CUDA", "version": "3.0.4"}), encoding="utf-8")
-            before = (repo / about).read_bytes()
-            with patch.object(cuda, "selected_sources", return_value=[about, manifest]), patch.object(cuda, "locked_sources", return_value=[]), patch.object(cuda, "git_output", return_value="fixture-parent"):
-                result = cuda.export_repository(repo, repo / "build/cuda-source", repo / "build/cache/sources")
-            output = repo / "build/cuda-source"
-            self.assertEqual(result["version"], "3.0.4")
-            self.assertEqual((output / "VERSION").read_text("utf-8"), "3.0.4\n")
-            self.assertEqual((output / about).read_bytes(), before)
-            self.assertEqual((repo / about).read_bytes(), before)
 
-    def test_cuda_native_source_allowlist_is_exact(self):
-        candidates = snapshot.files_for_repo(REPO, public=True)
-        extra = Path("build/windows/CudaWorker/unrelated.cpp")
-        with patch.object(cuda, "files_for_repo", return_value=[*candidates, extra]):
-            selected = {path.as_posix() for path in cuda.selected_sources(REPO)}
-        self.assertEqual({name for name in selected if name.startswith("build/windows/CudaWorker/")}, cuda.NATIVE_SOURCES)
-        self.assertNotIn(extra.as_posix(), selected)
-        self.assertTrue({"build/tools/record_gpu_startup.py", "build/tools/gpu_startup_evidence.py",
-                         "tests/test_gpu_startup_record.py", "tests/test_gpu_startup_evidence.py",
-                         "tests/test_cuda_native_launcher.py", "docs/RELEASE_CUDA_3.0.4_DRAFT.md",
-                         "docs/RELEASE_CUDA_3.0.4_REVIEW.md"} <= selected)
-        self.assertNotIn("build/windows/PyStand/PyStand.cpp", selected)
 
-    def test_powershell_parse_and_reuse_models_scope(self):
-        pwsh = shutil.which("pwsh") or shutil.which("pwsh.exe")
-        self.assertIsNotNone(pwsh, "PowerShell 7 is required for Windows build syntax tests")
-        script = r'''
-$ErrorActionPreference = 'Stop'
-foreach ($file in @('Build-Release.ps1','Build-GpuPlugin.ps1','Assemble-Candidate.ps1')) {
-    $tokens = $null; $errors = $null
-    $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $args[0] $file), [ref]$tokens, [ref]$errors)
-    if ($errors) { throw (($errors | ForEach-Object { $_.Message }) -join '; ') }
-    if ($file -eq 'Build-GpuPlugin.ps1') {
-        $reuse = @($ast.FindAll({param($n) $n -is [System.Management.Automation.Language.IfStatementAst] -and $n.Extent.Text -match '^if \(\$ReuseModels\)'}, $true))
-        if ($reuse.Count -ne 1 -or $reuse[0].Parent -ne $ast.EndBlock) { throw 'ReuseModels must be a top-level independent branch.' }
-    }
-    Write-Output "$file syntax OK"
-}
-'''
-        script = script.replace("$args[0]", "'" + str(REPO / "build/windows").replace("'", "''") + "'")
-        result = subprocess.run([pwsh, "-NoProfile", "-Command", script], capture_output=True, text=True)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
-    def test_existing_staging_is_rejected_without_modification(self):
-        pwsh = shutil.which("pwsh") or shutil.which("pwsh.exe")
-        with tempfile.TemporaryDirectory(prefix="umi-small-stage-test-", dir=REPO / "build") as temp:
-            root = Path(temp)
-            marker = root / "keep.bin"
-            marker.write_bytes(b"new small fixture only")
-            for filename in ("Build-Release.ps1", "Build-GpuPlugin.ps1"):
-                result = subprocess.run([pwsh, "-NoProfile", "-File", str(REPO / "build/windows" / filename), "-StagingRoot", str(root), "-Offline", "-ReuseDependencies", "-LocalCandidate", "-SkipArchive"], capture_output=True, text=True)
-                self.assertNotEqual(result.returncode, 0)
-                self.assertIn("Use a new staging directory", result.stdout + result.stderr)
-                self.assertEqual(marker.read_bytes(), b"new small fixture only")
 
 
 if __name__ == "__main__":

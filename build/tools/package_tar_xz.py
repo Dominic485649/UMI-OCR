@@ -158,7 +158,24 @@ def verify_archive(archive_path: Path, sevenzip: str | None = None) -> dict[str,
     }
 
 
-def create_archive(root: Path, output: Path, sevenzip: str | None = None, *, streaming: bool = False) -> dict[str, object]:
+class _BoundedWrite:
+    """在压缩数据写入前执行字节上限，不能只检查写完后的大小。"""
+
+    def __init__(self, stream, limit):
+        self.stream, self.remaining = stream, limit
+
+    def write(self, data):
+        if len(data) > self.remaining:
+            raise ArchiveError('流式归档超过预留的压缩写入上限')
+        written = self.stream.write(data)
+        self.remaining -= written
+        return written
+
+
+def create_archive(root: Path, output: Path, sevenzip: str | None = None, *, streaming: bool = False,
+                   max_write_bytes: int | None = None) -> dict[str, object]:
+    if max_write_bytes is not None and (not streaming or type(max_write_bytes) is not int or max_write_bytes <= 0):
+        raise ArchiveError('压缩写入上限只适用于流式归档且必须为正整数')
     if output.exists() or output.is_symlink():
         raise ArchiveError(f"refusing to overwrite existing archive: {output}")
     root = _resolve(root)
@@ -175,7 +192,8 @@ def create_archive(root: Path, output: Path, sevenzip: str | None = None, *, str
             raise ArchiveError("streaming uses the existing Python LZMA2 writer, not an external compressor")
         # 排他创建最终新路径；失败时保留现场，不覆盖旧归档，也不清理未知文件。
         with output.open("xb") as destination:
-            with lzma.LZMAFile(destination, mode="w", format=lzma.FORMAT_XZ) as compressed:
+            bounded = destination if max_write_bytes is None else _BoundedWrite(destination, max_write_bytes)
+            with lzma.LZMAFile(bounded, mode="w", format=lzma.FORMAT_XZ) as compressed:
                 member_count = _write_tar(root, None, stream=compressed)
         result = verify_archive(output)
         result.update(root=str(root), member_count=member_count,

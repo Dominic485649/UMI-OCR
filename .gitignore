@@ -15,6 +15,7 @@ PyStand_for_UmiOCR/build
 *.txt
 !build/windows/PyStand/CMakeLists.txt
 !build/windows/CudaWorker/CMakeLists.txt
+!build/windows/WindowsMLWorker/CMakeLists.txt
 # Release license texts are evidence, not disposable text files.
 !LICENSES/Apache-2.0.txt
 !LICENSES/GPL-3.0.txt
@@ -36,6 +37,7 @@ dev-tools/*.zip
 UmiOCR-data/*
 !UmiOCR-data/main.py
 !UmiOCR-data/runtime_archive_bootstrap.py
+!UmiOCR-data/shared_runtime_bootstrap.py
 !UmiOCR-data/version.py
 !UmiOCR-data/Help 帮助.txt
 # 允许二级目录
@@ -43,10 +45,16 @@ UmiOCR-data/*
 # 排除运行环境目录
 UmiOCR-data/site-packages*
 UmiOCR-data/runtime
+UmiOCR-data/shared-runtime/
 UmiOCR-data/lib
 UmiOCR-data/plugins/*/
 !UmiOCR-data/plugins/win32_PaddleOCRv6_CUDA/
 UmiOCR-data/plugins/win32_PaddleOCRv6_CUDA/models/
+!UmiOCR-data/plugins/win32_PaddleOCRv6_WinML/
+UmiOCR-data/plugins/win32_PaddleOCRv6_WinML/models/
+UmiOCR-data/plugins/win32_PaddleOCRv6_WinML/runtime/
+UmiOCR-data/plugins/win32_PaddleOCRv6_WinML/vendor/
+UmiOCR-data/plugins/win32_PaddleOCRv6_WinML/runtime.lock.json
 UmiOCR-data/temp
 UmiOCR-data/temp_doc
 # 允许运行环境压缩包
@@ -67,6 +75,10 @@ UmiOCR-data/i18n/_
 **/[Gg][Ee][Mm][Ii][Nn][Ii].[Mm][Dd]
 build/artifacts/
 build/audit/
+build/gpu-compat-*/
+build/diagnostics/
 build/logs/
+# Optional UI-unlock implementation is private and never exported as source.
+build/private/
 $tmp/
 temp_doc/
