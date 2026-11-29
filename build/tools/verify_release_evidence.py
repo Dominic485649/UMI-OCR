@@ -6,6 +6,7 @@ import argparse
 import email.parser
 import hashlib
 import json
+from lzma import LZMAError
 import re
 import shutil
 import struct
@@ -26,6 +27,12 @@ _gate_spec = importlib.util.spec_from_file_location(
 release_gate_inputs = importlib.util.module_from_spec(_gate_spec)
 _gate_spec.loader.exec_module(release_gate_inputs)
 metadata_path = release_gate_inputs.metadata_path
+
+_pymupdf_spec = importlib.util.spec_from_file_location(
+    'umi_pymupdf_release_source', Path(__file__).with_name('pymupdf_release_source.py')
+)
+pymupdf_source = importlib.util.module_from_spec(_pymupdf_spec)
+_pymupdf_spec.loader.exec_module(pymupdf_source)
 
 
 VERIFY_DATE = date.today().isoformat()
@@ -605,12 +612,12 @@ def scan_pe_import_tables(root: Path):
     }
 
 
-def nvidia_binary(path: Path, staging: Path, package: str, attachment_entry: str | None, snapshot):
+def nvidia_binary(path: Path, staging: Path, package: str, attachment_entry: str | None, snapshot, cuda_version="12.6"):
     allowed = bool(attachment_entry) and snapshot["verified"]
     if not attachment_entry:
         reason = "No matching Windows Attachment A entry exists for this SDK filename; do not publish this file."
     elif not snapshot["verified"]:
-        reason = "The required Attachment A evidence snapshot is missing or has a hash mismatch."
+        reason = snapshot.get("scope_blocker") or "The required Attachment A evidence snapshot is missing or has a hash mismatch."
     else:
         reason = f"Matched Attachment A Windows entry {attachment_entry}; Attachment A permits version/architecture filename variants."
     return {
@@ -622,10 +629,10 @@ def nvidia_binary(path: Path, staging: Path, package: str, attachment_entry: str
         "license": "NVIDIA CUDA Toolkit EULA",
         "redistribution_basis": "Attachment A",
         "redistribution_allowed": allowed,
-        "applicable_cuda_version": "12.6",
-        "eula_revision": CUDA_EULA_REVISION,
+        "applicable_cuda_version": cuda_version,
+        "eula_revision": snapshot.get("revision", CUDA_EULA_REVISION),
         "evidence": {
-            "url": CUDA_EULA_URL + "#attachment-a",
+            "url": snapshot.get("url", CUDA_EULA_URL + "#attachment-a"),
             "snapshot": snapshot,
             "attachment_a_windows_entry": attachment_entry,
         },
@@ -636,20 +643,42 @@ def nvidia_binary(path: Path, staging: Path, package: str, attachment_entry: str
     }
 
 
-def verify_nvidia(staging: Path, vendor: Path):
+def verify_nvidia(staging: Path, vendor: Path, *, cuda_version="12.6", versioned_terms=None):
     cuda_files = []
-    snapshot = cuda_eula_snapshot(staging)
+    terms = versioned_terms if cuda_version == "12.9" else None
+    build_only = terms.get("build_only", {}) if terms is not None else {}
+    observed_build_only = {}
+    snapshot = cuda_eula_snapshot(staging) if terms is None else {
+        "verified": sha256(terms["cuda_path"]) == terms["cuda_sha256"],
+        "filename": terms["cuda_path"].name, "SHA256": terms["cuda_sha256"],
+        "url": terms["cuda_url"], "revision": "NVIDIA CUDA Toolkit 12.9.0 Attachment A",
+    }
+    if cuda_version != "12.6" and terms is None:
+        # 旧快照的完整性不等于新 CUDA 版本的再分发适用性。
+        snapshot = {**snapshot, "snapshot_integrity_verified": snapshot["verified"],
+                    "verified": False, "legacy_cuda_scope": "12.6", "requested_cuda_version": cuda_version,
+                    "scope_blocker": f"CUDA {cuda_version} redistribution applicability has not been verified; legacy CUDA 12.6 evidence is not inherited."}
     for path in sorted((vendor / "nvidia").rglob("*")) if (vendor / "nvidia").is_dir() else []:
         if not path.is_file() or path.suffix.lower() not in {".dll", ".so", ".lib", ".a"}:
             continue
         if "cudnn" in path.parts:
             continue
-        entry = cuda_attachment_a_entry(path.name)
-        cuda_files.append(nvidia_binary(path, staging, path.parts[-3] if len(path.parts) >= 3 else "nvidia", entry, snapshot))
+        relative = rel(path, staging)
+        if relative in build_only and sha256(path) == build_only[relative]:
+            observed_build_only[relative] = build_only[relative]
+            continue
+        entry = cuda_attachment_a_entry(path.name) if terms is None else terms["cuda_entries"].get(path.name)
+        cuda_files.append(nvidia_binary(path, staging, path.parts[-3] if len(path.parts) >= 3 else "nvidia", entry, snapshot, cuda_version))
     import_scan = scan_pe_import_tables(staging)
     blockers = []
+    if observed_build_only != build_only:
+        blockers.append("The exact build-only CUDA inputs excluded from the runtime could not be accounted for.")
+    if terms is not None and {item["artifact_path"]: item["SHA256"] for item in cuda_files} != {
+        name: digest for name, digest in terms["nvidia_files"].items() if Path(name).name in terms["cuda_entries"]
+    }:
+        blockers.append("CUDA 12.9 DLL inventory differs from the approved archive.")
     if not snapshot["verified"]:
-        blockers.append("The CUDA EULA Attachment A snapshot is missing or does not match its recorded SHA-256.")
+        blockers.append(snapshot.get("scope_blocker") or "The CUDA EULA Attachment A snapshot is missing or does not match its recorded SHA-256.")
     unlisted = [item["name"] for item in cuda_files if not item["redistribution_allowed"]]
     if unlisted:
         blockers.append("No confirmed Attachment A redistribution entry for: " + ", ".join(unlisted))
@@ -672,15 +701,17 @@ def verify_nvidia(staging: Path, vendor: Path):
         "verification_date": VERIFY_DATE,
         "license_type": "proprietary",
         "license": "NVIDIA CUDA Toolkit EULA",
-        "applicable_cuda_version": "12.6",
-        "eula_revision": CUDA_EULA_REVISION,
+        "applicable_cuda_version": cuda_version,
+        "eula_revision": snapshot.get("revision", CUDA_EULA_REVISION),
         "evidence": {
-            "url": CUDA_EULA_URL + "#attachment-a",
+            "url": snapshot.get("url", CUDA_EULA_URL + "#attachment-a"),
             "snapshot": snapshot,
         },
         "files": cuda_files,
+        **({"verified_build_only_inputs_not_redistributed": observed_build_only,
+            "projected_vendor_zip_sha256": terms.get("projectedVendorZipSha256")} if terms is not None else {}),
         "pe_import_table_scan": {**import_scan, "excluded_dlls": sorted(excluded_imports), "direct_import_matches": direct_import_matches},
-        "status": "PASS" if cuda_files and all(item["redistribution_allowed"] for item in cuda_files) and not import_scan["scan_errors"] and not direct_import_matches else "BLOCK",
+        "status": "PASS" if cuda_files and not blockers else "BLOCK",
         "blockers": blockers,
     }
 
@@ -714,7 +745,7 @@ def _material_functionality(staging, startup_evidence=None):
     return valid, file_record(path, staging) if valid else None
 
 
-def verify_cudnn(staging: Path, vendor: Path, startup_evidence: dict | None = None):
+def verify_cudnn(staging: Path, vendor: Path, startup_evidence: dict | None = None, *, versioned_terms=None, sealed_workflows=None):
     files = []
     root = vendor / "nvidia" / "cudnn"
     package_root = next(iter(vendor.glob("nvidia_cudnn_cu12-*.dist-info")), None)
@@ -736,12 +767,17 @@ def verify_cudnn(staging: Path, vendor: Path, startup_evidence: dict | None = No
                 "modification_status": "unmodified",
             }
         )
-    sla_snapshot = metadata_path(staging, CUDNN_SLA_SNAPSHOT)
+    sla_snapshot = metadata_path(staging, CUDNN_SLA_SNAPSHOT) if versioned_terms is None else versioned_terms["cudnn_path"]
+    expected_snapshot = CUDNN_SLA_SNAPSHOT_SHA256 if versioned_terms is None else versioned_terms["cudnn_sha256"]
+    release_url = CUDNN_SLA_URL if versioned_terms is None else versioned_terms["cudnn_url"]
     eula_text = sla_snapshot.read_text("utf-8", errors="replace") if sla_snapshot.is_file() else ""
     manifest_path = staging / "UmiOCR-data" / "plugins" / "win32_PaddleOCRv6_CUDA" / "umi-plugin.json"
     manifest_data = load_json(manifest_path) if manifest_path.is_file() else {}
     process_boundary = ((manifest_data.get("runtime") or {}).get("process_boundary") or {}) if isinstance(manifest_data, dict) else {}
     material_functionality, functionality_evidence = _material_functionality(staging, startup_evidence)
+    if sealed_workflows is not None:
+        material_functionality = sealed_workflows.get("worker_boundary_verified") is True
+        functionality_evidence = sealed_workflows
     requirements_satisfied = {
         "material_additional_functionality": material_functionality,
         "redistributable_portions_only_accessed_by_application": (
@@ -753,16 +789,31 @@ def verify_cudnn(staging: Path, vendor: Path, startup_evidence: dict | None = No
         "distribution_terms_consistent_with_sla": "runtime files .so and .dll" in eula_text and "material additional functionality" in eula_text and "only be accessed by your application" in eula_text,
     }
     only_runtime_files = bool(files) and all(Path(item["artifact_path"]).suffix.lower() in {".dll", ".so"} for item in files)
-    snapshot_ok = sla_snapshot.is_file() and sha256(sla_snapshot) == CUDNN_SLA_SNAPSHOT_SHA256
+    version = package_version(vendor, "nvidia-cudnn-cu12")
+    if versioned_terms is not None:
+        requirements_satisfied["exact_versioned_payload_and_original_wheel_notice"] = (
+            version == "9.9.0.52" and bool(license_file and license_file.is_file())
+            and sha256(license_file) == versioned_terms["cudnn_old_license_sha256"]
+            and {item["artifact_path"]: item["SHA256"] for item in files} == {
+                name: digest for name, digest in versioned_terms["nvidia_files"].items()
+                if Path(name).name not in versioned_terms["cuda_entries"]
+            }
+        )
+    snapshot_ok = sla_snapshot.is_file() and sha256(sla_snapshot) == expected_snapshot
     return {
         "schema_version": 1,
         "verification_date": VERIFY_DATE,
         "package": "nvidia-cudnn-cu12",
-        "version": package_version(vendor, "nvidia-cudnn-cu12"),
+        "version": version,
         "license_type": "proprietary",
         "license": "NVIDIA cuDNN Software License Agreement and cuDNN Supplement",
-        "current_evidence": CUDNN_SLA_URL,
-        "eula_snapshot": {"artifact_path": rel(sla_snapshot, staging), "SHA256": sha256(sla_snapshot) if sla_snapshot.is_file() else None, "expected_SHA256": CUDNN_SLA_SNAPSHOT_SHA256, "revision": "NVIDIA current cuDNN EULA page snapshot retrieved 2026-08-09; page version v. February 22, 2022"},
+        "current_evidence": release_url,
+        "eula_snapshot": {
+            "artifact_path": rel(sla_snapshot, staging) if versioned_terms is None else sla_snapshot.name,
+            "SHA256": sha256(sla_snapshot) if sla_snapshot.is_file() else None, "expected_SHA256": expected_snapshot,
+            "revision": ("NVIDIA current cuDNN EULA page snapshot retrieved 2026-08-09; page version v. February 22, 2022"
+                         if versioned_terms is None else "NVIDIA cuDNN 9.9.0.52 Windows archive LICENSE; v. February 22, 2022"),
+        },
         "legacy_wheel_license": {
             "artifact_path": rel(license_file, staging) if license_file and license_file.is_file() else None,
             "SHA256": sha256(license_file) if license_file and license_file.is_file() else None,
@@ -797,9 +848,77 @@ def opencv_all_package_notices(license_file: Path) -> list[str]:
     return sorted({match.group(1).strip() for match in pattern.finditer(license_file.read_text("utf-8", errors="replace"))}, key=str.lower)
 
 
+def verify_derived_opencv(staging: Path, vendor: Path, info: Path, metadata):
+    """派生图像构件走独立锁；不冒充原始contrib wheel或复用其许可审计结论。"""
+    import base64
+    import csv
+    import io
+    blockers = []
+    profile_path = info / 'UMI_RUNTIME_PROFILE.json'
+    binary = vendor / 'cv2/python-3.13/cv2.cp313-win_amd64.pyd'
+    licenses = info / 'licenses'
+    primary_license = licenses / 'OpenCV-LICENSE'
+    webp_license = licenses / 'libwebp-COPYING'
+    version = metadata.get('Version')
+    identity = {}
+    lock = {}
+    try:
+        lock = load_json(Path(__file__).resolve().parents[1] / 'runtime-subsets-windows.json')['opencv']
+        identity = load_json(profile_path)
+        if (version != lock['version'] or identity.get('version') != version
+                or identity.get('sourceCommit') != lock['sourceCommit']
+                or identity.get('modules') != lock['modules']
+                or identity.get('nativeSha256') != lock['nativeSha256']):
+            blockers.append('派生OpenCV版本、固定源码、模块或原生摘要与独立锁不符。')
+        if not binary.is_file() or sha256(binary) != lock['nativeSha256']:
+            blockers.append('派生OpenCV原生二进制缺失或摘要不符。')
+        native_files = list((vendor / 'cv2').rglob('*.pyd'))
+        if native_files != [binary] or list((vendor / 'cv2').rglob('opencv_videoio_ffmpeg*.dll')):
+            blockers.append('派生图像包含未声明的额外原生/视频构件。')
+        for license_path in (primary_license, webp_license):
+            if not license_path.is_file() or not license_path.stat().st_size:
+                blockers.append('派生OpenCV缺少原始许可：' + license_path.name)
+        rows = list(csv.reader(io.StringIO((info / 'RECORD').read_text('utf-8'))))
+        if any(len(row) != 3 for row in rows) or len({row[0].casefold() for row in rows}) != len(rows):
+            raise ValueError('派生RECORD字段或成员别名不符')
+        actual = {path.relative_to(vendor).as_posix() for root in (vendor / 'cv2', info) for path in root.rglob('*') if path.is_file()}
+        if actual != {row[0] for row in rows}:
+            raise ValueError('派生RECORD未覆盖实际包内文件')
+        for name, checksum, size in rows:
+            if name == info.name + '/RECORD':
+                if checksum or size:
+                    raise ValueError('RECORD自身摘要不符')
+                continue
+            # actual精确文件集合已核对；不接受RECORD引入包外路径。
+            path = vendor / name
+            expected = 'sha256=' + base64.urlsafe_b64encode(bytes.fromhex(sha256(path))).rstrip(b'=').decode('ascii')
+            if checksum != expected or size != str(path.stat().st_size):
+                raise ValueError('派生RECORD字节不符：' + name)
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        blockers.append('派生构件身份/载荷验证失败：' + str(exc))
+    return {
+        'schema_version': 1, 'verification_date': VERIFY_DATE, 'component': 'opencv-contrib-python',
+        'version': version, 'upstream_source': 'https://github.com/opencv/opencv/tree/' + lock.get('sourceCommit', 'UNKNOWN'),
+        'upstream_revision': lock.get('sourceCommit'), 'license': 'Apache-2.0',
+        'source_revision_note': '固定源码重新编译的core/imgproc/imgcodecs子集；独立原生/wheel锁，不是官方完整contrib wheel。',
+        'modification_status': 'Umi派生最小化源码构建；匹配cp313绑定和静态编解码依赖。',
+        'license_evidence': {'metadata': file_record(info / 'METADATA', staging), 'package_license': file_record(primary_license, staging),
+                             'third_party_license': file_record(webp_license, staging)},
+        'artifacts': [{'name': 'cv2.cp313-win_amd64.pyd', **(file_record(binary, staging) or {})},
+                      {'name': 'UMI_RUNTIME_PROFILE.json', **(file_record(profile_path, staging) or {})}],
+        'required_notices': [rel(path, staging) for path in licenses.rglob('*') if path.is_file()],
+        'third_party_components_in_actual_windows_wheel': [],
+        'platform_scope': 'CMake导出的许可为原文超集，不据超集声称所有列名组件均实际编入。实际构建配置、源码和对应源码交付另受独立门禁约束。',
+        'source_availability_obligation': '完整对应源码、固定构建脚本和补丁与最终载荷绑定，在运行包外同位置免费提供；此构件检查不替代组件源码交付或公开发布门禁。',
+        'status': 'BLOCK' if blockers else 'PASS', 'blockers': blockers,
+    }
+
+
 def verify_opencv(staging: Path, vendor: Path):
     packages, _ = metadata_index(vendor)
     info, metadata = packages.get(normalized("opencv-contrib-python"), (None, None))
+    if info is not None and (info / 'UMI_RUNTIME_PROFILE.json').is_file():
+        return verify_derived_opencv(staging, vendor, info, metadata)
     cv2 = vendor / "cv2"
     binary = cv2 / "cv2.pyd"
     ffmpeg = next(iter(sorted(cv2.glob("opencv_videoio_ffmpeg*.dll"))), None) if cv2.is_dir() else None
@@ -1302,7 +1421,8 @@ def _full_native_worker_evidence(staging: Path, repo: Path, plugin: Path, workfl
             "blockers": ["完整 GPU 工作流、对应源码、PE UTF-8 清单或原生启动器运行锁证据未通过。"]}
 
 
-def verify_agpl(staging: Path, repo: Path, plugin: Path, startup_evidence: dict | None = None, *, gpu_e2e: dict | None = None):
+def verify_agpl(staging: Path, repo: Path, plugin: Path, startup_evidence: dict | None = None, *, gpu_e2e: dict | None = None,
+                sealed_workflows=None):
     copying = repo / "COPYING"
     mit = repo / "LICENSE"
     about = repo / "UmiOCR-data" / "about.json"
@@ -1327,8 +1447,13 @@ def verify_agpl(staging: Path, repo: Path, plugin: Path, startup_evidence: dict 
                       startup_evidence.get("verified") is True and startup_evidence.get("validation_scope") == release_gate_inputs.STARTUP_SCOPE and
                       startup_evidence.get("native_manifest", {}).get("verified") is True and
                       native_launcher.is_file() and startup_evidence["native_manifest"].get("launcher_sha256") == sha256(native_launcher))
-    full_native = (_full_native_worker_evidence(staging, repo, plugin, gpu_e2e)
-                   if startup_evidence is None and boundary.get("entry") == "UmiOCR-CudaWorker.exe" else None)
+    full_native = None
+    if startup_evidence is None and boundary.get("entry") == "UmiOCR-CudaWorker.exe":
+        if sealed_workflows is None:
+            full_native = _full_native_worker_evidence(staging, repo, plugin, gpu_e2e)
+        elif (native_launcher.is_file() and sealed_workflows.get("worker_boundary_verified") is True
+              and sealed_workflows.get("host_loaded_paddle") is False):
+            full_native = {"verified": True, "evidence_reused": "exact approved archive reinstall", **sealed_workflows}
     native_boundary = startup_native or bool(full_native and full_native.get("verified") is True)
     worker_boundary_checks = {
         "worker_present_in_artifact": worker.is_file(),
@@ -2259,6 +2384,55 @@ def verify_cpu_and_document(repo: Path, cpu_staging: Path | None = None, errors:
     }
 
 
+def verify_pymupdf_corresponding_source(staging: Path, vendor: Path) -> dict:
+    """单独保留原生核心的对应源码门禁，不用绑定包的 sdist 冒充核心源码。"""
+    source = staging / 'source'
+    bundle = source / pymupdf_source.BUNDLE
+    record, known = None, False
+    failure = None
+    try:
+        vendor = pymupdf_source.plain_path(vendor)
+        present = vendor.is_dir() and any(pymupdf_source.is_runtime_member(p.name) for p in vendor.iterdir())
+        if not present:
+            return {"status": "NOT_INCLUDED", "reason": "本组件不包含 PyMuPDF。"}
+        native = pymupdf_source.plain_path(vendor / 'pymupdf/_mupdf.pyd')
+        record = file_record(native, staging)
+        known = bool(record and record['SHA256'] == pymupdf_source.KNOWN_UNBOUND)
+        if record and not known and bundle.exists():
+            receipt, checksum = pymupdf_source.verify_mirror(source, deep=True)
+            pymupdf_source.verify_installed_payload(vendor, receipt)
+            return {
+                'schema_version': 1, 'status': 'PASS', 'verified': True,
+                'component': 'PyMuPDF / MuPDF native core', 'native_extension': record,
+                'known_unbound_native_artifact': False, 'source_binding_status': 'VERIFIED',
+                'locked_native_core_version': receipt['mupdf']['version'],
+                'observed_native_core_version': None,
+                'mupdf_commit': receipt['mupdf']['revision'],
+                'source_archive_sha256': receipt['sourceArchive']['sha256'],
+                'wheel_sha256': receipt['wheel']['sha256'], 'build_receipt_sha256': checksum,
+                'scope': '只核对外置完整对应源码、编译证明和最终运行字节；不代替实际加载验收或公开发布授权。',
+            }
+    except (OSError, RuntimeError, ValueError, TypeError, KeyError, AttributeError, EOFError, tarfile.TarError, LZMAError) as exc:
+        failure = f'PyMuPDF 运行载荷或来源证明校验失败（{type(exc).__name__}）。'
+    return {
+        "schema_version": 1, "status": "BLOCK", "verified": False,
+        "component": "PyMuPDF / MuPDF native core", "native_extension": record,
+        "known_unbound_native_artifact": known,
+        "observed_native_core_version": "1.29.0" if known else None,
+        "source_binding_status": "UNVERIFIED",
+        "blockers": ([failure] if failure else []) + [
+            "尚无经验证的 MuPDF 原生核心确切提交、完整依赖源码与构建材料绑定。"
+            + ("已知锁定 PyMuPDF 1.28.0 wheel 内原生核心为 MuPDF 1.29.0 开发版；"
+               "PyMuPDF 1.28.0 sdist 默认选择 MuPDF 1.28.0，不能证明对应源码。" if known else
+               "不同或缺失的原生文件不能继承已知 wheel 的版本与来源结论。"),
+            "源码包存在、版本字符串或头文件相等均不能替代实际二进制的对应源码证明。",
+        ],
+        "resolution": "取得可核验的原始构建来源，或从完整固定源码重建并完成受影响格式验收；"
+                      "届时须实现并验证实际源码/构件绑定，不能仅修改本门禁的状态。",
+        "scope": "阻止无对应源码证明的公开分发；不禁止本地构建、裁切验收或安装。",
+    }
+
+
 def report_markdown(kind: str, gates: dict[str, dict], evidence_prefix: str = "LICENSES") -> str:
     lines = ["# Release Evidence Report", "", f"Verification date: `{VERIFY_DATE}`", "", f"Artifact kind: `{kind}`", "", "| Gate | Status | Evidence |", "| --- | --- | --- |"]
     evidence = {
@@ -2275,6 +2449,7 @@ def report_markdown(kind: str, gates: dict[str, dict], evidence_prefix: str = "L
         "cpu_ocr": "cpu-document-gates.json",
         "document_models": "cpu-document-gates.json",
         "source_delivery": "source-delivery.json",
+        "pymupdf_corresponding_source": "pymupdf-corresponding-source.json",
         "current_source_e2e": "current-source-e2e.json",
     }
     for name, entry in gates.items():
@@ -2314,6 +2489,9 @@ def public_release_allowed(gates: dict[str, dict]) -> bool:
             return False
     elif current.get("validation_scope") == release_gate_inputs.directed313.SCOPE:
         if not release_gate_inputs.directed313.verified_receipt(current):
+            return False
+    elif current.get("validation_scope") == release_gate_inputs.directed319.SCOPE:
+        if not release_gate_inputs.directed319.verified_receipt(current):
             return False
     elif current.get("validation_scope", "full") != "full":
         return False
@@ -2368,9 +2546,34 @@ def report_directory(repo: Path, staging: Path, supplied: Path | None, default: 
     return supplied
 
 
+def requested_sealed_r2(release_gates, kind):
+    if release_gates is None:
+        return False
+    try:
+        document = release_gate_inputs.read_json(release_gates)
+    except (OSError, ValueError, TypeError):
+        return False  # 主门禁会记录无效输入；不授予任何例外。
+    directed = release_gate_inputs.directed319
+    if not directed.requested(document, kind):
+        return False
+    if document.get("authorized_skip") != directed.AUTHORIZED_SKIP:
+        raise ValueError("当期专项豁免没有点名授权，停止预检。")
+    return True
+
+
+def sealed_r2_gpu_e2e(workflows, delivered):
+    passed = bool(workflows and workflows.get("status") == "PASS" and delivered.get("verified") is True)
+    return {"status": "PASS" if passed else "BLOCK", "source_binding_valid": passed,
+            "reused_actual_workflow": workflows,
+            "blockers": [] if passed else ["Exact restored CUDA results and the matching public source reference are both required."]}
+
+
 def verify(staging: Path, repo: Path, kind: str, cache_root: Path | None, cpu_staging: Path | None = None,
-           release_gates: Path | None = None, *, report_root: Path | None = None):
+           release_gates: Path | None = None, *, report_root: Path | None = None, sources_lock: Path | None = None):
     errors: list[str] = []
+    sealed_r2 = requested_sealed_r2(release_gates, kind)
+    if sealed_r2 and report_root is None:
+        raise ValueError("本次已审归档只能写外置正式报告，不改封存输入。")
     startup_evidence = requested_startup_evidence(release_gates, staging, kind)
     metadata = release_gate_inputs.checked_metadata_root(staging, kind)
     input_licenses = metadata / "LICENSES"
@@ -2389,6 +2592,17 @@ def verify(staging: Path, repo: Path, kind: str, cache_root: Path | None, cpu_st
         licenses.mkdir(parents=True, exist_ok=True)
     else:
         licenses.mkdir()
+    release_checks = None
+    sealed_workflows = versioned_terms = None
+    if sealed_r2:
+        release_checks = release_gate_inputs.validate_release_gates(release_gates, staging, kind, previous)
+        current = release_checks["current_source_e2e"]
+        if kind == "gpu" and release_gate_inputs.directed319.verified_receipt(current):
+            sealed_workflows = current["gpu_workflows"]
+            try:
+                versioned_terms = release_gate_inputs.directed319.cuda_terms(staging, current, vars(release_gate_inputs))
+            except (OSError, ValueError, TypeError, KeyError, AttributeError, zipfile.BadZipFile) as exc:
+                errors.append("CUDA 12.9 and cuDNN versioned evidence did not validate: " + str(exc))
     extra_outputs = {}
     if kind == "cpu":
         cpu = verify_cpu_artifact(staging, repo, errors)
@@ -2415,10 +2629,24 @@ def verify(staging: Path, repo: Path, kind: str, cache_root: Path | None, cpu_st
         }
     else:
         apache_path = ensure_apache_license(staging, errors, allow_copy=report_root is None)
-        source_lock_path = repo / "build" / "sources-windows-cu126.lock.json"
-        if not source_lock_path.is_file():
-            raise RuntimeError(f"Missing source lock: {source_lock_path}")
+        support_cuda = None
+        if kind == "gpu":
+            support_path = staging / 'UmiOCR-data/plugins/win32_PaddleOCRv6_CUDA/cuda-support.json'
+            if support_path.is_file():
+                support_cuda = load_json(support_path).get('cuda_version')
+        selected_tag = {None: 'cu126', '12.6': 'cu126', '12.9': 'cu129'}.get(support_cuda)
+        if sources_lock is None and selected_tag is None:
+            raise RuntimeError('Unknown GPU runtime requires an explicit corresponding-source lock.')
+        source_lock_path = sources_lock or repo / 'build' / f'sources-windows-{selected_tag}.lock.json'
+        if not source_lock_path.is_absolute():
+            source_lock_path = repo / source_lock_path
+        release_gate_inputs.no_links(source_lock_path)
+        if not source_lock_path.is_file() or not source_lock_path.absolute().is_relative_to(repo.absolute()):
+            raise RuntimeError(f"Missing or out-of-repository source lock: {source_lock_path}")
         source_lock = load_json(source_lock_path)
+        source_cuda = source_lock.get('gpuRuntime', {}).get('cuda', '12.6')
+        if support_cuda is not None and source_cuda != support_cuda:
+            raise RuntimeError('GPU support record and corresponding-source lock refer to different CUDA versions.')
         if kind == "gpu":
             plugin = staging / "UmiOCR-data" / "plugins" / "win32_PaddleOCRv6_CUDA"
             vendor = plugin / "vendor"
@@ -2426,13 +2654,16 @@ def verify(staging: Path, repo: Path, kind: str, cache_root: Path | None, cpu_st
                 raise RuntimeError(f"GPU vendor directory is missing: {vendor}")
             runtime = verify_runtime_vendor(staging, plugin, vendor, errors)
             models = verify_models(staging, plugin, source_lock, apache_path, errors)
-            cuda = verify_nvidia(staging, vendor)
-            cudnn = verify_cudnn(staging, vendor, startup_evidence=startup_evidence)
+            cuda = verify_nvidia(staging, vendor, cuda_version=source_cuda, versioned_terms=versioned_terms)
+            cudnn = verify_cudnn(staging, vendor, startup_evidence=startup_evidence,
+                                versioned_terms=versioned_terms, sealed_workflows=sealed_workflows)
             ffmpeg = verify_ffmpeg(staging, plugin, source_lock, cache_root)
             opencv = verify_opencv(staging, vendor)
             mpl = verify_mpl(staging, vendor, source_lock, cache_root)
-            gpu_e2e = verify_gpu_e2e(staging, plugin, models, repo, startup_evidence=startup_evidence)
-            agpl = verify_agpl(staging, repo, plugin, startup_evidence=startup_evidence, gpu_e2e=gpu_e2e)
+            gpu_e2e = (sealed_r2_gpu_e2e(sealed_workflows, release_checks["source_delivery"]) if sealed_r2 else
+                       verify_gpu_e2e(staging, plugin, models, repo, startup_evidence=startup_evidence))
+            agpl = verify_agpl(staging, repo, plugin, startup_evidence=startup_evidence,
+                               gpu_e2e=gpu_e2e, sealed_workflows=sealed_workflows)
         else:
             vendor = staging / "UmiOCR-data" / "site-packages"
             if not vendor.is_dir():
@@ -2463,10 +2694,15 @@ def verify(staging: Path, repo: Path, kind: str, cache_root: Path | None, cpu_st
         gates["gpu_ocr_e2e"] = gpu_e2e
         if startup_evidence is not None:
             gates["gpu_worker_startup"] = startup_evidence
-    release_checks = release_gate_inputs.validate_release_gates(
-        release_gates, staging, kind, previous
-    )
+    if release_checks is None:
+        release_checks = release_gate_inputs.validate_release_gates(release_gates, staging, kind, previous)
     gates.update(release_checks)
+    if not sealed_r2:
+        pymupdf_vendor = (staging / "UmiOCR-data/site-packages" if kind == "base" else
+                          staging / "UmiOCR-data/plugins" /
+                          (CPU_PLUGIN_ID if kind == "cpu" else "win32_PaddleOCRv6_CUDA") / "vendor")
+        gates["pymupdf_corresponding_source"] = verify_pymupdf_corresponding_source(staging, pymupdf_vendor)
+        extra_outputs["pymupdf-corresponding-source.json"] = gates["pymupdf_corresponding_source"]
     outputs = {
         "runtime-vendor-lock.json": runtime,
         "model-rights.json": models,
@@ -2499,6 +2735,8 @@ def verify(staging: Path, repo: Path, kind: str, cache_root: Path | None, cpu_st
         "local_candidate": not all(entry.get("verified") is True for entry in release_checks.values()),
         **release_checks,
     }
+    if sealed_r2:
+        report["mupdf_component_handling"] = "SKIPPED_BY_PROJECT_POLICY" if kind == "base" else "NOT_INCLUDED"
     if kind == "gpu" and startup_evidence is not None:
         report["gpu_worker_startup"] = startup_evidence
         report["gpu_ocr_e2e"] = gpu_e2e
@@ -2508,6 +2746,8 @@ def verify(staging: Path, repo: Path, kind: str, cache_root: Path | None, cpu_st
         report["current_source_validation"] = previous["current_source_validation"]
     if release_gates and release_gates.is_file():
         report["release_gate_input"] = {"name": release_gates.name, "sha256": sha256(release_gates)}
+    if kind == "gpu":
+        report["dependency_source_lock"] = {"path": rel(source_lock_path, repo), "sha256": sha256(source_lock_path)}
     write_json(licenses / "RELEASE_EVIDENCE.json", report)
     (licenses / "RELEASE_EVIDENCE.md").write_text(
         report_markdown(kind, gates, "." if report_root is not None else rel(licenses, staging)), encoding="utf-8"
@@ -2519,13 +2759,54 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--staging-root", type=Path, required=True)
     parser.add_argument("--repo-root", type=Path, required=True)
-    parser.add_argument("--kind", choices=("base", "gpu", "cpu"), required=True)
+    parser.add_argument("--kind", choices=("base", "gpu", "cpu", "winml", "winml-host", "winml-vl"), required=True)
+    parser.add_argument("--local-candidate", action="store_true", help="显式选择仅本地的 Windows ML 候选审计")
+    parser.add_argument("--host-build-receipt", type=Path, help="纯 WinML 本体的独立构建收据")
     parser.add_argument("--cache-root", type=Path)
     parser.add_argument("--cpu-staging-root", type=Path)
     parser.add_argument("--require-public-release", action="store_true")
     parser.add_argument("--release-gates", type=Path, help="Explicit public-source, current-payload evidence and user-acceptance JSON")
     parser.add_argument("--report-root", type=Path, help="将新报告写入独立审计目录，不改写原始产品报告")
+    parser.add_argument("--sources-lock", type=Path, help="当前运行闭包对应的版本化来源锁")
     args = parser.parse_args()
+    if args.kind in ('winml', 'winml-host', 'winml-vl'):
+        if (not args.local_candidate or args.require_public_release or args.release_gates
+                or args.cpu_staging_root or args.sources_lock or args.cache_root):
+            parser.error('WinML 目前只允许独立本地候选，不能签发公开发布证据。')
+        if bool(args.host_build_receipt) != (args.kind == 'winml-host'):
+            parser.error('仅纯 WinML 本体必须提供 --host-build-receipt。')
+        try:
+            tools = Path(__file__).resolve().parent
+            spec = importlib.util.spec_from_file_location('umi_winml_assembly', tools / 'assemble_winml_archives.py')
+            assembly = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(assembly)
+            plain = assembly.load_module(tools / 'runtime_archive_layout.py').plain_path
+            repo = plain(args.repo_root)
+            staging = plain(args.staging_root)
+            if args.kind == 'winml-host':
+                staging.relative_to(repo / 'build/staging')
+                receipt = plain(args.host_build_receipt)
+                receipt.relative_to(repo / 'build/audit')
+                summary = assembly.load_module(tools / 'build_winml_host.py').audit_host(staging, receipt)
+            elif args.kind == 'winml-vl':
+                builder = assembly.load_module(repo.with_name('Umi-OCR-Plugin') / 'tools/build_winml_variant.py')
+                summary = builder.audit_adapter(staging)
+            else:
+                summary = assembly.load_module(tools / 'winml_candidate.py').audit(staging, repo)
+            if args.report_root:
+                destination = plain(args.report_root)
+                destination.relative_to(repo / 'build/audit')
+                destination.mkdir()
+                with (destination / 'WINML_LOCAL_EVIDENCE.json').open('x', encoding='utf-8') as stream:
+                    json.dump(summary, stream, ensure_ascii=False, indent=2)
+                    stream.write('\n')
+            print(json.dumps(summary, ensure_ascii=False))
+            return 0
+        except (OSError, ValueError, RuntimeError, KeyError, AttributeError) as error:
+            print(f'WinML 本地封存审计失败：{error}', file=sys.stderr)
+            return 2
+    if args.local_candidate or args.host_build_receipt:
+        parser.error('--local-candidate 与 --host-build-receipt 仅用于相应 WinML 审计；旧包使用既有入口。')
     try:
         report = verify(
             args.staging_root.absolute(),
@@ -2535,6 +2816,7 @@ def main() -> int:
             args.cpu_staging_root.resolve() if args.cpu_staging_root else None,
             args.release_gates.absolute() if args.release_gates else None,
             report_root=args.report_root.absolute() if args.report_root else None,
+            sources_lock=args.sources_lock.absolute() if args.sources_lock else None,
         )
     except Exception as exc:
         print(f"release evidence verifier failed: {exc}", file=sys.stderr)

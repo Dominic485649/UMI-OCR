@@ -23,7 +23,11 @@ def main():
     os.chdir(work)
     sys.path[:0] = [str(ROOT / "UmiOCR-data"), str(ROOT / "UmiOCR-data/py_src/imports"),
                    str(data / "site-packages"), str(data / "dependencies.zip")]
-    handles = [os.add_dll_directory(str(data / "site-packages/PySide6"))]
+    from shared_runtime_bootstrap import dll_paths, host_groups
+    groups = host_groups(data, [data / "app.zip", data / "dependencies.zip"])
+    sys.path[:0] = [str(group.site) for group in groups]
+    handles = [os.add_dll_directory(str(path)) for path in dll_paths(groups)]
+    handles.append(os.add_dll_directory(str(data / "site-packages/PySide6")))
     import imagecodecs
     import numpy as np
     from PIL import Image, ImageDraw, ImageFont
@@ -127,6 +131,20 @@ def main():
         raise AssertionError("损坏输入不能伪装成无文字")
     from unittest.mock import patch
     from py_src.utils.image_decoder import decode_image_pil
+    large = fixtures / "大文档.bmp"
+    with Image.new("RGB", (7900, 3000), "white") as blank:
+        blank.save(large)
+    assert 64 * 1024**2 < large.stat().st_size <= 1024**3
+    with patch.object(Path, "read_bytes", side_effect=AssertionError("文档解码不能整文件读入")):
+        with prepared_document_input(large, normalized, time.monotonic() + 60) as prepared:
+            assert prepared["prepared"]
+            with Image.open(prepared["path"]) as image:
+                assert image.size == (7900, 3000)
+        try:
+            with prepared_document_input(large, normalized, time.monotonic() + 60, single_frame=True):
+                raise AssertionError("Spotting 仍须拒绝超过 64 MiB 的原图")
+        except ImageDecodeError as error:
+            assert "64 MiB" in str(error)
     with patch.dict(sys.modules, {"imagecodecs": None}):
         try:
             image_frame(encoded[".jxl"])

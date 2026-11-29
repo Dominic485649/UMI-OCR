@@ -25,12 +25,15 @@
 #>
 param(
     [Parameter(Mandatory = $true)][string]$PackageRoot,
-    [ValidateSet("base", "plugin", "auto")][string]$Kind = "auto",
+    [ValidateSet("base", "plugin", "winml", "winml-host", "winml-vl", "auto")][string]$Kind = "auto",
+    [string]$HostBuildReceipt = '',
+    [string]$WinMLPython = '',
     [string]$CpuStagingRoot = "",
     [switch]$RequirePublicRelease,
     [switch]$LocalCandidate,
     [string]$ReleaseGates = "",
-    [string]$ReportRoot = ""
+    [string]$ReportRoot = "",
+    [ValidateSet('', 'base', 'cuda', 'vl')][string]$InstalledSharedRuntime = ''
 )
 
 $ErrorActionPreference = "Stop"
@@ -43,6 +46,17 @@ if ($RequirePublicRelease -and -not $ReleaseGates) {
 $root = (Resolve-Path -LiteralPath $PackageRoot).Path
 $metadataRoot = $root
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
+if ($InstalledSharedRuntime) {
+    if ($RequirePublicRelease -or $ReleaseGates -or $ReportRoot -or $CpuStagingRoot) {
+        throw '共享运行时重装审计不签发来源证据或正式发布结论。'
+    }
+    $python = Join-Path $root 'UmiOCR-data/runtime/python.exe'
+    if (-not (Test-Path -LiteralPath $python -PathType Leaf)) { throw '重装组合缺少本体 Python。' }
+    & $python -I -B -S -X utf8 (Join-Path $RepoRoot 'build/tools/shared_runtime_projection.py') `
+        --installed-root $root --component $InstalledSharedRuntime
+    if ($LASTEXITCODE -ne 0) { throw '重装共享闭包审计失败。' }
+    return
+}
 $cpuEvidenceArgs = @()
 if ($CpuStagingRoot) {
     $CpuStagingRoot = [IO.Path]::GetFullPath($CpuStagingRoot)
@@ -73,12 +87,44 @@ function RequireFile([string]$relativePath, [string]$why) {
 # ===================== 自动判定产物类型 =====================
 
 if ($Kind -eq "auto") {
-    if (Test-Path -LiteralPath (Join-Path $root "Umi-OCR.exe")) { $Kind = "base" }
+    if (Test-Path -LiteralPath (Join-Path $root 'adapter/UmiOCR-data/plugins/win32_PaddleOCRVL_1_6/umi-plugin.json') -PathType Leaf) { $Kind = 'winml-vl' }
+    elseif (Test-Path -LiteralPath (Join-Path $root "Umi-OCR.exe")) { $Kind = "base" }
     elseif (Get-ChildItem -Recurse -Filter "umi-plugin.json" -LiteralPath $root -ErrorAction SilentlyContinue) { $Kind = "plugin" }
     else { throw "无法判定产物类型：既没有 Umi-OCR.exe 也没有 umi-plugin.json 。请显式指定 -Kind 。" }
 }
+$winmlManifest = Join-Path $root 'UmiOCR-data/plugins/win32_PaddleOCRv6_WinML/umi-plugin.json'
+if ($Kind -eq 'plugin' -and (Test-Path -LiteralPath $winmlManifest -PathType Leaf)) { $Kind = 'winml' }
+$baseAbout = Join-Path $root 'UmiOCR-data/about.json'
+if ($Kind -eq 'base' -and (Test-Path -LiteralPath $baseAbout -PathType Leaf)) {
+    $version = (Get-Content -LiteralPath $baseAbout -Raw | ConvertFrom-Json).version
+    if ("$($version.major).$($version.minor).$($version.patch)" -ceq '3.2.0') { $Kind = 'winml-host' }
+}
 Write-Host "审计类型: $Kind"
 Write-Host "审计目录: $root"
+
+if ($Kind -in @('winml', 'winml-host', 'winml-vl')) {
+    if (-not $LocalCandidate -or $RequirePublicRelease -or $ReleaseGates -or $CpuStagingRoot) {
+        throw 'Windows ML 只支持独立本地候选审计，不能绕过公开发布门禁。'
+    }
+    if ([bool]$HostBuildReceipt -xor ($Kind -eq 'winml-host')) {
+        throw '仅纯 Windows ML 本体必须提供 -HostBuildReceipt。'
+    }
+    if ($Kind -eq 'winml-host') {
+        foreach ($name in @('Umi-OCR.exe', 'UmiOCR-data/native/UmiOCR-HdrCapture.dll')) {
+            $record = (Get-Item -LiteralPath (Join-Path $root $name)).VersionInfo
+            if ($record.FileVersion -cne '3.2.0.0' -or $record.ProductVersion -cne '3.2.0') {
+                throw "本体原生文件的实际版本不是 3.2.0：$name"
+            }
+        }
+    }
+    $python = if ($WinMLPython) { $WinMLPython } else { (Get-Command python.exe -ErrorAction Stop).Source }
+    $winmlArgs = @('--kind', $Kind, '--local-candidate', '--staging-root', $root, '--repo-root', $RepoRoot)
+    if ($ReportRoot) { $winmlArgs += @('--report-root', $ReportRoot) }
+    if ($HostBuildReceipt) { $winmlArgs += @('--host-build-receipt', $HostBuildReceipt) }
+    & $python -I -B -S -X utf8 (Join-Path $RepoRoot 'build/tools/verify_release_evidence.py') @winmlArgs
+    if ($LASTEXITCODE -ne 0) { throw 'Windows ML 本地封存审计失败。' }
+    return
+}
 
 # Evidence is generated from the extracted artifact before the structural
 # checks below.  A normal audit records unresolved legal gates; the explicit
@@ -174,19 +220,30 @@ $forbiddenNames = @(
     "__pycache__"
 )
 if ($evidenceKind -ne "cpu") { $forbiddenNames += "*onnxruntime*" }
+if ($Kind -eq 'base') {
+    $forbiddenNames += @('UmiOCR-WindowsMLWorker.exe', 'DirectML.dll', 'Microsoft.Windows.AI.MachineLearning.dll', 'win32_PaddleOCRv6_WinML')
+}
 # document 插件会在自己的清单、源码和故障提示中说明外部 VLM 服务。
 # 这不是把模型或服务端混入归档。基础包则完全不应含这类源码；只有
 # 基础包使用名称规则和源码文本扫描。二进制/模型规则始终对两类产物生效。
+$basePluginNames = @()
 if ($Kind -eq "base") {
-    $forbiddenNames += @(
+    $basePluginNames = @(
         "*$nameDash*",
         "*$nameCompact*",
         "*$nameShort*",
         ("win32_" + $nameCompact + "_1_6")
     )
 }
+$forbiddenNames += $basePluginNames
 $nameViolations = foreach ($pattern in $forbiddenNames) {
-    Get-ChildItem -Recurse -Force -LiteralPath $root -Filter $pattern -ErrorAction SilentlyContinue
+    foreach ($item in Get-ChildItem -Recurse -Force -LiteralPath $root -Filter $pattern -ErrorAction SilentlyContinue) {
+        $relative = [IO.Path]::GetRelativePath($root, $item.FullName).Replace("\", "/")
+        # 源码镜像的 Markdown 文档可说明独立插件；不放宽模型/服务规则或运行目录。
+        if ($basePluginNames -contains $pattern -and -not $item.PSIsContainer -and
+            $relative -like "source/docs/*" -and $item.Extension -ieq ".md") { continue }
+        $item
+    }
 }
 foreach ($item in ($nameViolations.FullName | Select-Object -Unique)) {
     Fail "禁止的发布内容: $item"
@@ -725,7 +782,27 @@ function Invoke-PluginAudit {
                     Fail "[$pluginId] 对应源码镜像缺少 artifact evidence: $name"
                 }
             }
-            $gpuSourceLock = Join-Path $sourceRoot "build\sources-windows-cu126.lock.json"
+            # 新插件按随包覆盖记录选择来源锁；旧包仍保持原 cu126 证据范围。
+            $gpuCudaVersion = '12.6'
+            $gpuSupportPath = Join-Path $pluginDir 'cuda-support.json'
+            $gpuSupportRequired = ([version]$manifest.version -ge [version]'3.0.7')
+            if ($gpuSupportRequired -or (Test-Path -LiteralPath $gpuSupportPath -PathType Leaf)) {
+                foreach ($name in 'cuda_runtime_check.py','cuda-support.json','runtime-subset.json') {
+                    if (-not (Test-Path -LiteralPath (Join-Path $pluginDir $name) -PathType Leaf)) {
+                        Fail "[$pluginId] 缺少 GPU 兼容检查文件: $name"
+                    }
+                }
+                if (Test-Path -LiteralPath $gpuSupportPath -PathType Leaf) {
+                    $gpuSupport = Get-Content -Raw -LiteralPath $gpuSupportPath | ConvertFrom-Json
+                    $gpuCudaVersion = [string]$gpuSupport.cuda_version
+                }
+            }
+            $gpuSourceLockName = switch ($gpuCudaVersion) {
+                '12.6' { 'sources-windows-cu126.lock.json' }
+                '12.9' { 'sources-windows-cu129.lock.json' }
+                default { throw "未审定的 CUDA 来源锁映射: $gpuCudaVersion" }
+            }
+            $gpuSourceLock = Join-Path $sourceRoot "build\$gpuSourceLockName"
             $ffmpegSource = Join-Path $sourceRoot "third_party\ffmpeg-4.4.4.tar.xz"
             if ($packagedSourceRequired -and -not (Test-Path -LiteralPath $gpuSourceLock -PathType Leaf)) {
                 Fail "[$pluginId] 对应源码镜像缺少 source lock"

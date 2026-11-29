@@ -30,7 +30,7 @@ Item {
             needController: true,
             title: qsTr("批量OCR"),
             intro: qsTr("# 批量OCR\n\n导入本地图片或文件夹，批量转换文字。\n\n支持格式：")
-                + " `jpg, jpe, jpeg, jfif, png, webp, bmp, tif, tiff`",
+                + " `jpg, jpe, jpeg, jfif, png, avif, webp, jxl, jxr, wdp, hdp, bmp, tif, tiff`",
         },
         {
             key: "BatchDOC",
@@ -78,6 +78,7 @@ Item {
             const current = pageList[i]
             const index = infoList.findIndex(info => info.key === current.info.key)
             if(current.info.pluginKey) current.obj.enabled = index >= 0
+            current.infoIndex = index
             if(index >= 0) {
                 current.info = infoList[index]
                 current.infoIndex = index

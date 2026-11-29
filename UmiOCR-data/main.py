@@ -51,7 +51,7 @@ runtime/python.exe -X importtime main.py
 
 import os
 import sys
-import site
+from pathlib import Path
 import traceback
 
 
@@ -143,36 +143,30 @@ def initRuntimeEnvironment():
     script = os.path.abspath(__file__)  # 启动脚本.py的路径
     cwd = os.path.dirname(script)  # 工作目录
     os.chdir(cwd)  # 重新设定工作目录（不在最顶层，而在 UmiOCR-data 文件夹下）
-    site.addsitedir(cwd)
     if cwd in sys.path:
         sys.path.remove(cwd)
     sys.path.insert(0, cwd)
-    # This bootstrap stays on disk and verifies only declared containers before
-    # any application module can be imported from them. It never extracts ZIPs.
+    sys.dont_write_bytecode = True  # 正式运行组只读，不写 __pycache__。
+    # 先独立核对原有容器与本体通用组；添加显式路径，不执行 .pth。
     from runtime_archive_bootstrap import prepare_archives
+    from shared_runtime_bootstrap import dll_paths, host_groups
+
     archivePaths = prepare_archives(cwd, kind="host")
-    for index, path in enumerate(archivePaths):
+    groups = host_groups(cwd, [Path(path) for path in archivePaths])
+    paths = [*archivePaths, *(str(group.site) for group in groups)]
+    for path in paths:
         if path in sys.path:
             sys.path.remove(path)
-        sys.path.insert(index, path)
-    for n in ["site-packages", "app.zip/py_src/imports"]:  # 将模块目录添加到 Python 搜索路径中
+    sys.path[0:0] = paths
+    for n in ("site-packages", "app.zip/py_src/imports"):
         path = os.path.abspath(os.path.join(cwd, n))
-        if os.path.exists(path) or ".zip/" in n:
-            site.addsitedir(path)
-    # Python 3.8+ 不再默认搜索依赖包的 DLL 子目录。这里只注册【基础包自己】
-    # 需要的原生目录。
-    #
-    # Paddle 与 CUDA 的 DLL 目录曾经写死在这里，但那是基础包不应该知道的东西：
-    # 它们属于 GPU OCR 插件的私有运行时，现在由插件清单的 runtime.dll_dirs
-    # 声明、插件加载器在激活插件时挂载。基础包因此不再对任何 OCR 后端
-    # 的目录布局有硬编码假设。
+        if (os.path.isdir(path) or ".zip/" in n and archivePaths) and path not in sys.path:
+            sys.path.append(path)
+    # 本体只注册自身 Qt 和通用组，不挂载 Paddle、NVIDIA 或任一插件根。
     if os.name == "nt" and hasattr(os, "add_dll_directory"):
-        dllDirs = [
-            os.path.join(cwd, "site-packages", "PySide6"),
-        ]
-        for path in dllDirs:
-            if os.path.isdir(path):
-                _DllDirectoryHandles.append(os.add_dll_directory(path))
+        qt = Path(cwd) / "site-packages/PySide6"
+        for path in dll_paths(groups, private=(qt,) if qt.is_dir() else ()):
+            _DllDirectoryHandles.append(os.add_dll_directory(str(path)))
     # 初始化Qt搜索路径为相对路径，避免上层目录存在中文编码
     os.environ.pop("QT_PLUGIN_PATH", None)
     os.environ["QT_QPA_PLATFORM_PLUGIN_PATH"] = os.path.abspath("site-packages/PySide6/plugins/platforms")
@@ -199,14 +193,15 @@ if __name__ == "__main__":
             startupTrace.mark("S1", at_ns=bootstrapDoneNs, origin="runtime-environment-ready")
     except Exception:
         err = traceback.format_exc()
-        from py_src.imports.umi_log import logger, Logs_Dir
+        msg = f"Failed to initialize running environment!\n\n{err}"
+        # 启动依赖验证可能早于 app.zip 挂载；此时不能依赖其中的日志模块来报错。
+        try:
+            from py_src.imports.umi_log import logger, Logs_Dir
 
-        logger.critical(
-            "Failed to initialize running environment!",
-            exc_info=True,
-            stack_info=True,
-        )
-        msg = f"Failed to initialize running environment!\n\n{err}\n\nSave the log file to: {Logs_Dir}"
+            logger.critical("Failed to initialize running environment!", exc_info=True, stack_info=True)
+            msg += f"\n\nSave the log file to: {Logs_Dir}"
+        except ImportError:
+            pass
         MessageBox(msg)
         sys.exit(0)
     try:

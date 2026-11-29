@@ -1,4 +1,4 @@
-"""文档解析页与逐页回调的定向源码回归：内存设置，不创建窗口或模型。"""
+"""文档解析定向回归：内存设置、受控任务；可选真实 Windows Qt 输入。"""
 from __future__ import annotations
 
 import argparse
@@ -24,14 +24,182 @@ def load(name, path):
     return module
 
 
-def run(runtime, plugin, output):
+def verify_native(app, engine, page, evaluate, context, theme_values):
+    from PySide6.QtCore import QBuffer, QEvent, QIODevice, QObject, QPoint, QPointF, Qt
+    from PySide6.QtGui import QColor, QImage, QKeyEvent, QMouseEvent, QWheelEvent
+    from PySide6.QtQuick import QQuickWindow
+
+    window = QQuickWindow()
+    window.resize(1280, 780)
+    window.show()
+    window.requestActivate()
+
+    def until(test):
+        deadline = time.monotonic() + 18
+        while not test():
+            assert time.monotonic() < deadline, '窗口、预览或弹出层未就绪'
+            app.processEvents()
+            time.sleep(.01)
+
+    def scene(item):
+        assert item.property('visible') and item.width() > 0 and item.height() > 0, item.objectName()
+        return item.mapToScene(QPointF(item.width() / 2, item.height() / 2))
+
+    def click(item):
+        pos = scene(item)
+        global_pos = QPointF(window.mapToGlobal(pos.toPoint()))
+        for kind, buttons in ((QEvent.Type.MouseButtonPress, Qt.LeftButton), (QEvent.Type.MouseButtonRelease, Qt.NoButton)):
+            app.sendEvent(window, QMouseEvent(kind, pos, global_pos, Qt.LeftButton, buttons, Qt.NoModifier))
+        app.processEvents()
+
+    def key(code, *, modifiers=Qt.NoModifier, text=''):
+        for kind in (QEvent.Type.KeyPress, QEvent.Type.KeyRelease):
+            app.sendEvent(window, QKeyEvent(kind, code, modifiers, text))
+        app.processEvents()
+
+    wheel_down, wheel_up = -120, 120
+
+    def wheel(item, delta, expected, mods=Qt.NoModifier):
+        pos = scene(item)
+        event = QWheelEvent(pos, QPointF(window.mapToGlobal(pos.toPoint())), QPoint(), QPoint(0, delta),
+                            Qt.NoButton, mods, Qt.ScrollPhase.NoScrollPhase, False)
+        app.sendEvent(window, event)
+        app.processEvents()
+        assert page.property('currentPage') == expected, (item.objectName(), delta, mods, page.property('currentPage'), expected)
+
+    def named(name):
+        item = page.findChild(QObject, name)
+        assert item is not None, name
+        return item
+
+    try:
+        until(lambda: window.isExposed() and window.contentItem().width() > 600)
+        page.setParentItem(window.contentItem())
+        app.processEvents()
+        numbers = [named(prefix + 'PageNumber') for prefix in ('preview', 'result')]
+        scope = named('structuredResultScope')
+        preview, reader = named('structuredPagePreview'), named('structuredRenderedPreview')
+        title = named('structuredTaskStatus')
+        engine.globalObject().setProperty('testScope', engine.newQObject(scope))
+        normalized = QImage(190, 130, QImage.Format.Format_RGB32)
+        normalized.fill(QColor('#dabba0'))
+        buffer = QBuffer()
+        assert buffer.open(QIODevice.OpenModeFlag.WriteOnly)
+        assert normalized.save(buffer, 'PNG')
+        url = 'data:image/png;base64,' + bytes(buffer.data().toBase64()).decode('ascii')
+        buffer.close()
+
+        evaluate('page.resetPage(); page.mainTab=1')
+        assert not any(item.property('enabled') for item in numbers)
+        wheel(title if title.property('visible') else named('structuredRunCancel'), wheel_down, 1, Qt.ControlModifier)
+        result = {'code': 100, 'markdown': '# 结果\n\n' + '滚动验证。\n\n' * 180,
+                  'data': {'pages': [{'page': n, 'markdown': f'# 页 {n}', 'blocks': [
+                      {'id': 1, 'category': 'text', 'order': 1, 'content': f'结构块 {n}'}]} for n in range(1, 4)]}}
+        evaluate('page.addPaths(["wheel.pdf"]); page.pageCount=3; page.previewLoading=false; page.mainTab=1;'
+                 'page.documentResults={"wheel.pdf":' + json.dumps(result) + '}; page.wholeDocument=true')
+        evaluate('page.resultTab=0')
+        try:
+            until(lambda: reader.property('ready'))
+        except AssertionError as exc:
+            chain, node = [], reader
+            while node is not None:
+                chain.append([node.metaObject().className(), node.objectName(), node.isVisible(), node.width(), node.height()])
+                node = node.parentItem()
+            raise AssertionError((page.property('mainTab'), page.property('resultTab'), reader.property('errorText'), chain)) from exc
+        for number in numbers:
+            assert number.property('activeFocus') is False
+            wheel(number, wheel_down, 1)
+            number.forceActiveFocus(Qt.TabFocusReason)
+            wheel(number, wheel_down, 1)
+            click(number)
+            assert number.property('activeFocus') and number.property('wheelFocused')
+            assert number.property('borderColor') == theme_values['specialTextColor']
+            assert number.property('background').property('radius') > 0
+            wheel(number, wheel_down, 2)
+            wheel(number, wheel_up, 1)
+            wheel(number, wheel_down, 2, Qt.ControlModifier)
+            key(Qt.Key_A, modifiers=Qt.ControlModifier)
+            key(Qt.Key_9, text='9')
+            key(Qt.Key_Return)
+            assert all(item.property('text') == '3' for item in numbers)
+            key(Qt.Key_A, modifiers=Qt.ControlModifier)
+            key(Qt.Key_X, text='x')
+            key(Qt.Key_Return)
+            assert number.property('text') == '3'
+            click(named('previewPrevious'))
+            click(named('resultPrevious'))
+            assert page.property('currentPage') == 1
+            assert all(item.property('text') == '1' for item in numbers)
+            named('structuredRunCancel').forceActiveFocus(Qt.TabFocusReason)
+
+        evaluate('testedPreview.setSource(' + json.dumps(url) + ')')
+        until(lambda: preview.property('imageSW') == 190)
+        scale = preview.property('scale')
+        wheel(preview, wheel_up, 1)
+        assert preview.property('scale') > scale, '普通图片滚轮失去缩放'
+        wheel(named('structuredRunCancel'), wheel_down, 2, Qt.ControlModifier)
+        wheel(preview, wheel_down, 3, Qt.ControlModifier)
+        evaluate('testedPreview.setSource(' + json.dumps(url) + ')')
+        until(lambda: preview.property('imageSW') == 190)
+        scale = preview.property('scale')
+        wheel(preview, wheel_down, 3, Qt.ControlModifier)
+        assert preview.property('scale') == scale, '末页 Ctrl 滚轮仍触发原图缩放'
+        browser = reader.property('browser')
+        zoom = reader.property('previewZoom')
+        wheel(browser, wheel_down, 3, Qt.ControlModifier)
+        wheel(browser, wheel_up, 2, Qt.ControlModifier)
+        assert reader.property('previewZoom') == zoom, 'Ctrl 滚轮漏进 Markdown 缩放'
+        click(named('markdownZoomIn'))
+        assert reader.property('previewZoom') > zoom
+        for index, name in ((1, 'structuredMarkdownScroll'), (2, 'structuredJsonScroll'), (3, 'structuredBlocks')):
+            evaluate(f'page.resultTab={index}')
+            item = named(name)
+            until(lambda: item.isVisible() and 0 < item.mapToScene(QPointF(item.width() / 2, 0)).x() < window.width())
+            wheel(item, wheel_up, 1, Qt.ControlModifier)
+            wheel(item, wheel_down, 2, Qt.ControlModifier)
+        evaluate('page.wholeDocument=false')
+        click(scope)
+        until(lambda: evaluate('testScope.popup.visible').toBool())
+        assert evaluate('testScope.popup.background.radius').toNumber() > 0
+        key(Qt.Key_Down)
+        key(Qt.Key_Return)
+        assert page.property('wholeDocument') is True, '键盘未激活结果范围'
+        click(scope)
+        until(lambda: evaluate('testScope.popup.visible').toBool())
+        key(Qt.Key_Escape)
+        assert page.property('wholeDocument') is True
+
+        dark = {**theme_values, 'bgColor': QColor('#1d212a'), 'textColor': QColor('#f2f4f8'),
+                'subTextColor': QColor('#d1d5dd'), 'specialBgColor': QColor('#2b313d'),
+                'specialTextColor': QColor('#64a7ff')}
+        context.setContextProperty('theme', dark)
+        click(numbers[1])
+        assert numbers[1].property('borderColor') == dark['specialTextColor']
+        wheel(numbers[1], wheel_down, 3)
+        assert scope.property('background').property('color') == dark['bgColor']
+    finally:
+        # 先卸载 WebEngine，再关闭测试自有窗口。
+        page.setParentItem(None)
+        window.close()
+        window.deleteLater()
+        app.sendPostedEvents(window, QEvent.Type.DeferredDelete)
+        app.processEvents()
+
+
+def run(runtime, plugin, output, *, native=False):
     helper = load("document_page_source_helpers", ROOT / "tests/test_ignore_area_qml.py")
     handles = helper.configure_source_runtime(runtime, ROOT / "UmiOCR-data")
+    from shared_runtime_bootstrap import dll_paths, host_groups
+
+    groups = host_groups(runtime, [p for p in (runtime / "app.zip", runtime / "dependencies.zip") if p.is_file()])
+    sys.path[:0] = [str(group.site) for group in groups]
+    if os.name == "nt":
+        handles.extend(os.add_dll_directory(path) for path in dll_paths(groups))
     sys.path.insert(0, str(plugin.parent))
     os.environ["QML_DISABLE_DISK_CACHE"] = "1"
     from PySide6.QtCore import QCoreApplication, QEvent, QObject, Property, QUrl, Signal, Slot, QtMsgType, qInstallMessageHandler
     from PySide6.QtGui import QColor, QGuiApplication
-    from PySide6.QtQml import QQmlComponent, QQmlEngine, qmlRegisterType
+    from PySide6.QtQml import QJSValue, QQmlComponent, QQmlEngine, qmlRegisterType
     from PySide6.QtQuickControls2 import QQuickStyle
 
     from py_src.document.markdown_preview import initialize_preview, MarkdownPreviewConnector
@@ -47,7 +215,10 @@ def run(runtime, plugin, output):
     def checkpoint():
         app.processEvents()
         assert not app.allWindows(), "定向逻辑回归不能创建窗口"
-        errors = [text for kind, text in messages if kind in (QtMsgType.QtWarningMsg, QtMsgType.QtCriticalMsg, QtMsgType.QtFatalMsg)]
+        errors = [text for kind, text in messages
+                  if kind in (QtMsgType.QtWarningMsg, QtMsgType.QtCriticalMsg, QtMsgType.QtFatalMsg)
+                  and not (native and kind == QtMsgType.QtWarningMsg
+                           and 'QML WebEngineProfile: Please use WebEngineProfilePrototype' in text)]
         assert not errors, errors[:15]
 
     def plain(value):
@@ -73,22 +244,46 @@ def run(runtime, plugin, output):
         def unsubscribeGroup(self, *_args): pass
 
     class Popup(QObject):
+        dialogs = []
         @Slot(str, str, str)
         def message(self, *_args): pass
         @Slot(str, str)
         def simple(self, *_args): pass
+        @Slot(str, str, "QJSValue", str, "QVariant")
+        def dialog(self, *args): self.dialogs.append(args)
 
     class DocumentManager(QObject):
+        active = ""
+        @Property(str)
+        def apiKey(self): return self.active
         @Slot("QVariant", str, result="QVariant")
         def deploy(self, *_args):
             return {"title": "文档解析设置", "type": "group", "output": {"title": "输出", "default": 4096}}
 
     class Connector(QObject):
         admission_error = False
+        layout_ok = True
+        calls = []
         @Slot(str, str, "QVariant", result="QVariant")
-        def callPy(self, _key, name, _args):
+        def callPy(self, _key, name, args):
+            self.calls.append((name, plain(args)))
+            if name == "initPlugin": return {"ok": True, "details": {"pluginId": plugin.name}}
+            if name == "checkLayoutModel": return {"ok": self.layout_ok, "errorType": "LAYOUT_MODEL_MISSING", "message": "错误版面路径"}
             if name == "parseDocuments": return "[Error] controlled rejection" if self.admission_error else "mission-1"
             return {"ok": True}
+
+    class Tabs(QObject):
+        page_key = group_key = ""
+        @Slot(str, result=QObject)
+        def openTabPageByKey(self, key):
+            self.page_key = key
+            return self
+        @Slot(str)
+        def focusGroup(self, key): self.group_key = key
+
+    class Paste(QObject):
+        @Slot(result="QVariant")
+        def getPaste(self): return {"imgID": "controlled-clipboard"}
 
     class Preview(QObject):
         previewInfo = Signal("QVariant")
@@ -105,6 +300,7 @@ def run(runtime, plugin, output):
 
     qmlRegisterType(Preview, "DocPreviewConnector", 1, 0, "DocPreviewConnector")
     settings, bus, popup, document_manager, connector = Settings(), Bus(), Popup(), DocumentManager(), Connector()
+    tabs, paste = Tabs(), Paste()
 
     class App(QObject):
         @Property(QObject, constant=True)
@@ -113,6 +309,10 @@ def run(runtime, plugin, output):
         def pubSub(self): return bus
         @Property(QObject, constant=True)
         def popup(self): return popup
+        @Property(QObject, constant=True)
+        def tab(self): return tabs
+        @Property(QObject, constant=True)
+        def imageManager(self): return paste
         @Property(bool, constant=True)
         def enabledEffect(self): return False
 
@@ -184,11 +384,17 @@ def run(runtime, plugin, output):
         component.setData(source.read_bytes(), QUrl.fromLocalFile(str(ROOT / "UmiOCR-data/plugins" / plugin.name / "StructuredDocument.qml")))
         page = create(component, {"connector": connector, "ctrlKey": "test-page", "width": 1280, "height": 800})
         engine.globalObject().setProperty("page", engine.newQObject(page))
+        status = page.findChild(QObject, "structuredTaskStatus")
+        progress = page.findChild(QObject, "structuredTaskProgress")
+        checkpoint()
+        assert page.property("statusText") == "" and status.property("text") == ""
+        assert not status.property("visible") and progress.property("visible")
         preview = Preview.instances[-1]
         evaluate('page.addPaths(["A.pdf","B.pdf"])')
         preview.previewInfo.emit({"path": "A.pdf", "page": 1, "pageCount": 3, "error": ""})
         checkpoint()
         assert evaluate('page.pageCount').toInt() == 3
+        assert status.property("visible") and status.property("text") == "已选择 2 个文件。"
         evaluate('page.setCurrentPage(3)')
         assert preview.requests[-1] == ("A.pdf", 3, "")
         assert not evaluate('page.parsing').toBool()
@@ -197,8 +403,12 @@ def run(runtime, plugin, output):
         assert evaluate('page.pageCount').toInt() == 3
         checks.append("无需解析即可用实际页数跳到第3页，旧文档/旧页元信息不能覆盖当前状态")
 
-        evaluate('page.startParse(); page.selectDocument("B.pdf")')
+        evaluate('page.startParse(); page.onMissionStart("mission-1"); page.selectDocument("B.pdf")')
+        page.onMissionProgress("mission-1", "正在识别")
         assert evaluate('page.currentPath').toString() == "B.pdf"
+        assert status.property("visible") and status.property("text") == "正在识别…"
+        assert progress.property("visible")
+        checks.append("初始不显示引导文字，文件选择、解析状态及进度条仍正常")
         record = {"page": 2, "text": "第二页", "markdown": "# 第二页", "blocks": [{"id": "b2", "globalId": "g2", "content": "第二页块", "bbox": [[0,0],[20,0],[20,20],[0,20]]}]}
         event = {"path": "A.pdf", "page": 2, "completedPages": 1, "totalPages": 3,
             "result": {"code": 100, "data": {"pages": [record], "assets": []}}}
@@ -234,8 +444,29 @@ def run(runtime, plugin, output):
         assert evaluate('page.currentPage').toInt() == 2
         assert evaluate('page.selectedBlockKey').toString() == "2:g2"
         evaluate('page.onMissionEnd("mission-1","[Success]")')
+        document_manager.active = plugin.name
+        connector.layout_ok = False
+        evaluate('page.startParse(); page.paste()')
+        assert connector.calls[-2:] == [('checkLayoutModel', ['']), ('checkLayoutModel', [''])]
+        assert page.property('parsing') is False and len(popup.dialogs) == 2
+        assert evaluate('page.inputPaths.length').toInt() == 2
+        assert evaluate('page.structuredResult.text').toString() == '最终整篇'
+        popup.dialogs[-1][2].call([QJSValue(False)])
+        assert not tabs.page_key
+        popup.dialogs[-2][2].call([QJSValue(True)])
+        assert tabs.page_key == 'GlobalConfigsPage' and tabs.group_key == 'document.' + plugin.name + '.pipeline'
+        connector.layout_ok = True
+        evaluate('page.startParse()')
+        assert [name for name, _ in connector.calls[-2:]] == ['checkLayoutModel', 'parseDocuments']
+        assert evaluate('page.structuredResult.text').toString() == '最终整篇'
+        evaluate('page.onMissionEnd("mission-1", "[Error] LAYOUT_MODEL_MISSING: digest mismatch")')
+        assert evaluate('page.structuredResult.text').toString() == '最终整篇'
+        checks.append('活动 PaddleVL 缺模型拦截文件和剪贴板；设置直达；真正启动校验失败保留旧结果')
+        document_manager.active = 'other_document_backend'
+        connector.layout_ok = False
         connector.admission_error = True
         evaluate('page.startParse()')
+        assert connector.calls[-1][0] == 'parseDocuments' and len(popup.dialogs) == 2
         assert not evaluate('page.parsing').toBool()
         assert evaluate('page.structuredResult.text').toString() == "最终整篇"
         evaluate('page.configsComp.setValue("document.output",777,true); page.resetPage()')
@@ -267,13 +498,22 @@ def run(runtime, plugin, output):
         cases = helper.test_preview_connector_races(app, ROOT / "UmiOCR-data")
         checkpoint()
         checks.append("真实SimpleMission/CallFunc元信息与图片竞争回归通过，页数可早于渲染交付")
-        report = {"status": "PASS", "checks": checks, "preview_race_cases": cases, "qwindow_count": 0,
+        if native:
+            verify_native(app, engine, page, evaluate, context, theme_values)
+            checkpoint()
+            checks.extend(['原生鼠标/键盘及 Ctrl 滚轮覆盖两栏、原图、WebEngine 和结果子页，无重复翻页或误缩放',
+                           '浅/深主题边框、结果下拉键盘选择、独立 Markdown 缩放'])
+        report = {"status": "PASS", "checks": checks, "preview_race_cases": cases, "qwindow_count": int(native),
             "settings": "memory-only", "model_inference": "NOT_RUN", "source_sha256": {
                 str(path): hashlib.sha256(path.read_bytes()).hexdigest() for path in (source, ROOT / "UmiOCR-data/py_src/mission/doc_preview_connector.py", Path(__file__))}}
         with output.open("x", encoding="utf-8") as stream:
             json.dump(report, stream, ensure_ascii=False, indent=2)
             stream.write("\n")
         print(json.dumps(report, ensure_ascii=False, indent=2))
+    except BaseException:
+        for _kind, text in messages[-25:]:
+            print(text, file=sys.stderr)
+        raise
     finally:
         for item in reversed(roots): item.deleteLater()
         QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
@@ -288,9 +528,10 @@ if __name__ == "__main__":
     parser.add_argument("runtime", type=Path)
     parser.add_argument("--plugin", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--native", action="store_true")
     args = parser.parse_args()
     try:
-        run(args.runtime.resolve(), args.plugin.resolve(), args.output.resolve())
+        run(args.runtime.resolve(), args.plugin.resolve(), args.output.resolve(), native=args.native)
     except Exception:
         import traceback
         if not args.output.exists():

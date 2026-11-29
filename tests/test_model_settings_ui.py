@@ -27,9 +27,10 @@ def run(data_root, source_root):
     packages = data_root / "site-packages"
     sys.path.insert(0, str(packages))
     handles = [os.add_dll_directory(str(packages / "PySide6"))]
-    from PySide6.QtCore import QObject, Property, QCoreApplication, QEvent, QUrl, Signal, Slot, QtMsgType, qInstallMessageHandler
+    from PySide6.QtCore import QObject, Property, QCoreApplication, QEvent, QPointF, QUrl, Signal, Slot, QtMsgType, qInstallMessageHandler
     from PySide6.QtGui import QColor, QGuiApplication
     from PySide6.QtQml import QJSEngine, QQmlComponent, QQmlEngine
+    from PySide6.QtQuick import QQuickItem
     from PySide6.QtQuickControls2 import QQuickStyle
 
     QQuickStyle.setStyle("Basic")
@@ -111,13 +112,15 @@ def run(data_root, source_root):
     context.setContextProperty("UmiSettings", settings)
     context.setContextProperty("qmlapp", app_stub)
     engine.globalObject().setProperty("qmlapp", engine.newQObject(app_stub))
-    context.setContextProperty("theme", {**{name: QColor(value) for name, value in {
+    light_theme = {**{name: QColor(value) for name, value in {
         "bgColor": "#ffffff", "textColor": "#111111", "subTextColor": "#555555", "noColor": "#bb3322",
         "yesColor": "#228844", "specialBgColor": "#eeeeee", "specialTextColor": "#1166cc",
         "coverColor1": "#11000000", "coverColor2": "#22000000", "coverColor3": "#33000000", "coverColor4": "#55000000",
-    }.items()}, "fontFamily": "Microsoft YaHei", "dataFontFamily": "Microsoft YaHei"})
-    context.setContextProperty("size_", {"scale": 1, "line": 20, "smallLine": 16, "largeLine": 24,
-        "text": 14, "smallText": 12, "largeText": 18, "spacing": 8, "smallSpacing": 4, "btnRadius": 4, "panelRadius": 6, "baseRadius": 4})
+    }.items()}, "fontFamily": "Microsoft YaHei", "dataFontFamily": "Microsoft YaHei"}
+    layout_sizes = {"scale": 1, "line": 20, "smallLine": 16, "largeLine": 24,
+        "text": 14, "smallText": 12, "largeText": 18, "spacing": 8, "smallSpacing": 4, "btnRadius": 4, "panelRadius": 6, "baseRadius": 4}
+    context.setContextProperty("theme", light_theme)
+    context.setContextProperty("size_", layout_sizes)
     errors = []
     previous = qInstallMessageHandler(lambda kind, _context, text: errors.append((kind, text)))
     component = QQmlComponent(engine, QUrl.fromLocalFile(str(configs_path)))
@@ -134,13 +137,16 @@ def run(data_root, source_root):
         failures = [text for kind, text in errors if kind in (QtMsgType.QtWarningMsg, QtMsgType.QtCriticalMsg, QtMsgType.QtFatalMsg)]
         assert not failures, failures
 
-    def create(name, category, *, lazy_panel=False):
-        obj = component.createWithInitialProperties({"category_": category, "autoLoad": False,
+    def create(name, category, *, lazy_panel=False, factory=None):
+        factory = factory or component
+        obj = factory.createWithInitialProperties({"category_": category, "autoLoad": False,
             "lazyPanel": lazy_panel, "width": 720, "height": 400})
-        assert obj is not None, component.errorString()
+        assert obj is not None, factory.errorString()
         roots.append(obj)
         engine.globalObject().setProperty(name, engine.newQObject(obj))
-        assert QQmlEngine.contextForObject(obj).baseUrl().toLocalFile() == str(configs_path).replace("\\", "/")
+        actual = Path(QQmlEngine.contextForObject(obj).baseUrl().toLocalFile()).resolve()
+        expected = Path(factory.url().toLocalFile()).resolve()
+        assert actual == expected and expected.parent == configs_path.parent.resolve(), (actual, expected)
         return obj
 
     def combo(name, source_key):
@@ -156,7 +162,15 @@ def run(data_root, source_root):
             assert time.monotonic() < deadline
             app.processEvents()
         assert component.isReady(), component.errorString()
-        app_stub.shared = create("shared", "Global", lazy_panel=True)
+        shared_component = QQmlComponent(engine)
+        shared_component.setData(b'''import QtQuick 2.15
+import "."
+Configs {
+    property var cudaDeviceSnapshot: ({state:"ready", devices:[{value:"gpu:0", ordinal:0, name:"NVIDIA Test GPU"}]})
+    property int forcedDiscovery: 0
+    function refreshCudaDevices(force) { if(force) forcedDiscovery++ }
+}''', QUrl.fromLocalFile(str(configs_path.with_name("GlobalFixture.qml"))))
+        app_stub.shared = create("shared", "Global", lazy_panel=True, factory=shared_component)
         cold_map = json.loads(evaluate('JSON.stringify({panelBuilt:shared.panelBuilt,mapType:typeof shared.compDict})').toString())
         assert cold_map == {"panelBuilt": False, "mapType": "object"}, cold_map
         assert evaluate('Object.keys(shared.compDict).length').toInt() == 0
@@ -247,37 +261,81 @@ def run(data_root, source_root):
         assert commits == before_commits and settings.writes == before_writes
         passed.append("稍后真正展开及重建全局panel会建立控件映射，不额外提交或破坏现有共享入口")
 
-        # 实例化真实文件控件：下载按钮位于文件选择左侧，普通文件不出现该入口。
+        # 使用真实控件测面板坐标：不同类型和嵌套层级都不能改变框体左边缘。
         file_component = QQmlComponent(engine)
         file_component.setData(b'''import QtQuick 2.15
 import "."
 Configs {
     autoLoad: false
+    alignEditorColumn: true
     property var modelDownloadStates: ({})
     property string requested: ""
     function startModelDownload(key) { requested = key }
     function cancelModelDownload(key) { requested = "cancel:" + key }
 }''', QUrl.fromLocalFile(str(configs_path.with_name("DownloadFixture.qml"))))
-        file_root = file_component.createWithInitialProperties({"width": 1000, "height": 400, "category_": "DownloadFixture"})
+        file_root = file_component.createWithInitialProperties({"width": 1000, "height": 600, "category_": "DownloadFixture"})
         assert file_root is not None, file_component.errorString()
         roots.append(file_root)
         engine.globalObject().setProperty("downloadFixture", engine.newQObject(file_root))
-        evaluate('downloadFixture.configDict={model:{title:"模型",type:"file",default:"",download:"main"},other:{title:"普通文件",type:"file",default:""}};downloadFixture.reload()')
+        evaluate('''downloadFixture.configDict={
+            network:{title:"服务",type:"group",host:{title:"服务端地址",default:"localhost"},
+                label:{title:"Auswahl der Ausgabe und des Formats fuer die Erkennung",optionsList:[["text","Text"],["json","JSON"]]}},
+            plugin:{title:"插件管理",type:"group",limit:{title:"输入上限",default:8,min:1,max:16,isInt:true},
+                local:{title:"本地服务",type:"group",model:{title:"模型",type:"file",default:"",download:"main"},
+                    other:{title:"普通文件",type:"file",default:""},
+                    device:{title:"CUDA 设备",default:"gpu:0",deviceProvider:"nvidia-cuda"}}}};
+            downloadFixture.reload();''')
         checkpoint()
         QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
-        buttons = file_root.findChildren(QObject, "modelDownloadButton")
+        buttons = file_root.findChildren(QQuickItem, "modelDownloadButton")
         assert len(buttons) == 2
         button = next(item for item in buttons if item.property("visible"))
-        ordinary = next(item for item in buttons if not item.property("visible"))
-        assert button.property("visible") and not ordinary.property("visible")
+        assert sum(bool(item.property("visible")) for item in buttons) == 1
         button.clicked.emit()
-        assert file_root.property("requested") == "model"
-        evaluate('downloadFixture.modelDownloadStates={model:{state:"running",received:50,total:100}}')
+        assert file_root.property("requested") == "plugin.local.model"
+        evaluate('downloadFixture.modelDownloadStates={"plugin.local.model":{state:"running",received:50,total:100}}')
         assert "50%" in button.property("text_")
         button.clicked.emit()
-        assert file_root.property("requested") == "cancel:model"
+        assert file_root.property("requested") == "cancel:plugin.local.model"
+        evaluate('downloadFixture.compDict["plugin.limit"].set("99")')
+        assert evaluate('downloadFixture.getValue("plugin.limit")').toInt() == 8
+        evaluate('downloadFixture.compDict["plugin.limit"].set("10")')
+        assert evaluate('downloadFixture.getValue("plugin.limit")').toInt() == 10
+        file_root.findChild(QQuickItem, "nvidiaDeviceRefresh").clicked.emit()
+        assert app_stub.shared.property("forcedDiscovery") == 1
+
+        def point(item):
+            return item.mapToItem(file_root, QPointF())
+
+        dark_theme = {**light_theme, "bgColor": QColor("#171717"), "textColor": QColor("#ffffff"),
+                      "subTextColor": QColor("#dddddd"), "specialBgColor": QColor("#222222")}
+        for width, scale, theme_variant in ((1000, 1, light_theme), (420, 1.25, dark_theme)):
+            context.setContextProperty("theme", theme_variant)
+            context.setContextProperty("size_", {key: val * scale for key, val in layout_sizes.items()})
+            file_root.setWidth(width)
+            checkpoint()
+            QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+            # 主题或缩放重新求值后只看活动的控件，不使用待销毁的旧包装对象。
+            button, = [control for control in file_root.findChildren(QQuickItem, "modelDownloadButton") if control.isVisible()]
+            row = button.parentItem()
+            editor, = [item for item in row.childItems() if item.objectName() == "configEditor"]
+            folder, = [item for item in row.childItems() if item.objectName() == "configFilePicker"]
+            title, = [item for item in row.parentItem().childItems() if item.objectName() == "configRowTitle"]
+            controls = file_root.findChildren(QQuickItem, "configEditor") + file_root.findChildren(QQuickItem, "nvidiaDeviceCombo")
+            assert len(controls) == 6
+            lefts = [point(control).x() for control in controls]
+            assert max(lefts) - min(lefts) <= 1, lefts
+            assert all(control.width() >= 90 for control in controls)
+            assert point(button).x() >= 0 and point(button).x() + button.width() < point(editor).x()
+            assert point(editor).x() + editor.width() < point(folder).x()
+            if width < 500:
+                assert point(title).y() + title.height() <= point(editor).y()
+            else:
+                assert point(title).x() + title.width() < point(button).x()
+        context.setContextProperty("theme", light_theme)
+        context.setContextProperty("size_", layout_sizes)
         checkpoint()
-        passed.append("真实文件控件的下载入口、普通文件隐藏、进度与取消可用")
+        passed.append("全局编辑列：两种宽度、100/125% 与浅/深色下文本/数字/嵌套路径/枚举/GPU框左对齐；下载在左、目录在右，下载取消、数字校验及显卡刷新保持可用")
 
         # 执行真实 QML 函数验证布局、模型候选、任务门禁、预热参数及服务映射。
         js = QJSEngine()
@@ -541,7 +599,7 @@ Configs {
               ROOT / "tests/test_optional_backend_configs.py"]
     if (source_root / "py_src/utils/runtime_i18n.py").is_file():
         inputs.append(source_root / "py_src/utils/runtime_i18n.py")
-    inputs += [qml / relative for relative in ("Main.qml", "Configs/Configs.qml", "Configs/ConfigItemComp.qml", "Configs/GlobalConfigs.qml",
+    inputs += [qml / relative for relative in ("Main.qml", "Configs/Configs.qml", "Configs/ConfigItemComp.qml", "Configs/GlobalConfigs.qml", "Configs/NvidiaDeviceConfig.qml",
               "ApiManager/OcrManager.qml", "ApiManager/DocumentManager.qml", "Themes/ThemeManager.qml",
               "TabPages/Navigation/Navigation.qml", "TabPages/GlobalConfigsPage/GlobalConfigsPage.qml",
               "TabPages/ScreenshotOCR/ScreenshotOcrConfigs.qml", "TabPages/BatchOCR/BatchOCRConfigs.qml", "TabPages/BatchDOC/BatchDOCConfigs.qml",

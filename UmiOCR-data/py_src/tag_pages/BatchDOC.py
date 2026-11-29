@@ -9,6 +9,7 @@ import time
 from .batch_runtime import Attempt, BatchPage, OutputSession
 from ..mission.mission_doc import MissionDOC
 from ..utils import utils
+from ..utils.image_formats import DocumentFileBudgetError, check_document_file
 from ..ocr.output import Output, ui_output_factories
 
 
@@ -80,10 +81,13 @@ class BatchDOC(BatchPage):
             start, end, count = metadata["range_start"], metadata["range_end"], metadata["page_count"]
             if start < 1 or end < start or end > count:
                 raise ValueError("识别页码范围不合法。")
+            check_document_file(metadata["path"])
             context.session = self._initOutputList(context.argd, metadata["path"], [start, end], count,
                                                    metadata["password"], context.attempt_id)
             if context.session.errors:
                 error = "[Error] " + "\n".join(context.session.errors)
+        except DocumentFileBudgetError as exc:
+            error = f"[Error] {metadata['path']}：{exc}"
         except Exception as exc:
             error = f"[Error] 无法创建输出器：{exc}"
         if context.cancelled.is_set():

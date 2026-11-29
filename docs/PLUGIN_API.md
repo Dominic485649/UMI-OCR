@@ -3,7 +3,7 @@
 本文档描述 Umi-OCR 2.8 起的插件契约。**任何人都可以按本规范实现兼容插件**，
 不需要获得授权，也不需要修改本体源码。
 
-- 宿主 API 版本：`2.9`（Umi-OCR 3.1.2 起；程序版本与 Host API 版本独立）
+- 宿主 API 版本：`2.10`（Umi-OCR 3.1.8 起；程序版本与 Host API 版本独立）
 - 清单 schema 版本：`1`
 - 清单文件名：`umi-plugin.json`
 - 实现位置：[`py_src/plugins_controller/`](https://github.com/Dominic485649/UMI-OCR/tree/v3.0.0/UmiOCR-data/py_src/plugins_controller/)
@@ -64,7 +64,7 @@ Umi-OCR/
 
 **插件目录名必须与清单里的 `id` 完全一致。** 目录名同时也是 Python 包名，
 因此必须是合法的 Python 标识符，且不能与已有模块重名。
-建议加平台/后端前缀，例如 `win32_PaddleOCRv6_CUDA`。
+建议加平台/后端前缀，例如 `win32_PaddleOCRv6_WinML`。
 
 ---
 
@@ -400,7 +400,7 @@ def check() -> dict:
 - **只有健康检查返回 `ok=True` 时，界面才允许把该后端显示为"可用"。**
   仅仅"被发现"不等于可用。
 - 检查失败时 `message` 必须给出**可操作的下一步**，不能只报错误码。
-  参考实现：[`win32_PaddleOCRv6_CUDA/health.py`](../UmiOCR-data/plugins/win32_PaddleOCRv6_CUDA/health.py)
+  参考实现：[`win32_PaddleOCRv6_WinML/health.py`](../UmiOCR-data/plugins/win32_PaddleOCRv6_WinML/health.py)
 - 检查是**按需**执行的，不在启动路径上，因此可以放心导入后端做真实探测。
 - 未声明 `health` 的插件按"加载成功"处理，并在 `details.declared = false` 中如实标注。
 
@@ -486,6 +486,8 @@ My OCR Engine,My OCR Engine,私のOCRエンジン
 并在插件文档里说明原因——它会影响整个进程。
 
 随包 CPU、CUDA、VL 的 `vendor_dirs` 和 `dll_dirs` 均为空，私有依赖只由各自工作进程加载，可以同时启用。旧式宿主内插件可用 `conflicts` 声明冲突（§3.5）。
+
+Host API 2.10 的 `runtime.shared_runtime` 只供独立 GPU worker 使用。该声明由归档投影器生成，锁定 Windows x64 / CPython 3.13、组种类和成员清单摘要。瘦包要求 `host_api: ">=2.10,<3.0"`，只挂载 `UmiOCR-data/shared-runtime/<sha256>/site-packages` 中明确引用的组，不加载另一插件或整个本体 `site-packages`。本体提供通用组，不带 Paddle/CUDA 或模型；旧完整插件仍能独立运行。普通和 RTX 50 档同一插件择一安装，不要覆盖解包在另一档或旧完整版上。已安装消费者仍引用的组不能随另一个插件退役。
 
 ---
 
@@ -573,8 +575,9 @@ PluginInfo = {
 | 2.7 | 1 | `2.7` | 支持（适配层） | 支持 | 支持 | **不支持** |
 | 2.8 | 1 | `>=2.8,<3.0` | 支持（适配层） | 支持 | 支持 | 支持 |
 | 2.9（程序 3.1.2） | 1 | `>=2.9,<3.0` | 支持（适配层） | 支持，并新增宿主图片规范化／受限富预览 | 支持 | 支持 |
+| 2.10（程序 3.1.8） | 1 | 瘦包 `>=2.10,<3.0` | 支持（适配层） | 支持，并允许独立 worker 引用封存运行组 | 支持 | 支持 |
 
-API 2.9 为增量能力，`>=2.7,<3.0` 的 CUDA 插件仍兼容，不要求插件与程序同版本。
+API 2.9 为增量能力；3.2.0 已退役旧版 CPU 和 CUDA PP-OCR 插件。
 `py_src.utils.image_formats` 提供统一图片／文档格式及文件过滤器；
 `py_src.document.image_input` 提供带预算的图片帧读取与任务级 PNG 规范化上下文。
 依赖这些新增接口或富 Markdown 预览的插件须声明 `host_api: ">=2.9,<3.0"`，
@@ -582,7 +585,6 @@ API 2.9 为增量能力，`>=2.7,<3.0` 的 CUDA 插件仍兼容，不要求插�
 
 在 2.6 及更早的宿主上，带 `umi-plugin.json` 的插件如果同时保留了
 `PluginInfo`，仍会按旧路径加载；否则会被旧宿主忽略。
-内置的 `win32_PaddleOCRv6_CUDA` 就同时保留了两者。
 
 ---
 

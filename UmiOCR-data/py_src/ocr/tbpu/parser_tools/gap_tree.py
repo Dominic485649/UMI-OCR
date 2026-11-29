@@ -24,6 +24,10 @@ class GapTree:
         :return: 排序后的文本块列表
         """
 
+        if not text_blocks:
+            self.current_rows, self.current_cuts, self.current_nodes = [], [], []
+            return []
+
         # 封装块单元，并求页面左右边缘
         units, page_l, page_r = self._get_units(text_blocks, self.get_bbox)
         # 求行和竖切线

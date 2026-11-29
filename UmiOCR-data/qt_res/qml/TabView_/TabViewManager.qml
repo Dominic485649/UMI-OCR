@@ -6,6 +6,7 @@
 import QtQuick 2.15
 import "../TabPages"
 import "../Configs"
+import "../Widgets/Sequence.js" as Sequence
 
 Item {
     id: tabViewManager
@@ -28,7 +29,7 @@ Item {
         category: "TabPageManager" // 自定义类别名称
         Component.onCompleted: {
             const savedPages = value("openPageList", [])
-            tabViewManager.openPageList = Array.isArray(savedPages) ? savedPages : []
+            tabViewManager.openPageList = Sequence.isSequence(savedPages) ? Array.from(savedPages) : []
             tabViewManager.showPageIndex = Number(value("showPageIndex", -1))
         }
         function save(){ // 手动刷新
@@ -120,7 +121,7 @@ Item {
         if(infoIndex < 0 || !bar)
             return undefined
         for(let i in pageList) {
-            if(pageList[i].infoIndex === infoIndex) {
+            if(pageList[i].info.key === key) {
                 showTabPage(Number(i))
                 return pageList[i].obj
             }
@@ -168,7 +169,7 @@ Item {
             return
         // 检查pageList中是否已有目标页面，有则展示该页
         for(let i in pageList) {
-            if(pageList[i].infoIndex===infoIndex) {
+            if(pageList[i].info.key === infoList[infoIndex].key) {
                 showTabPage(i)
                 return
             }
@@ -207,10 +208,11 @@ Item {
             return
         if(!isIndex(go, pageList, "【Error】移动页面失败：终点"))
             return
+        const selectedPage = pageList[showPageIndex]
         page.movePage(index, go)
         bar.moveTab(index, go)
-        if(showPageIndex == index) // 若原本是选中的，则改页后要同步选中位置
-            showPageIndex = go
+        // 无论拖动哪一页，都以原活动对象保持选中，不保存跨越后的错误下标。
+        if(selectedPage) showPageIndex = Number(getTabPageIndex(selectedPage.obj))
         for(let i in pageList){ // 记录新URL顺序
             openPageList[i] = pageList[i].info.key
         }

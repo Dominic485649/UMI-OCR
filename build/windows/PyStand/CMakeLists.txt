@@ -28,6 +28,8 @@ endif()
 
 # static link
 if (CMAKE_GENERATOR MATCHES "Visual Studio")
+    # 嵌入式 Python 的版本查询继承宿主 EXE 的 Windows 兼容声明。
+    target_sources(Umi-OCR PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/Umi-OCR.manifest")
     set(CMAKE_FIND_LIBRARY_SUFFIXES ".lib")
     target_compile_options(Umi-OCR
         PUBLIC

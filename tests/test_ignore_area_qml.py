@@ -173,7 +173,8 @@ def test_preview_connector_races(app, source_root):
         assert len(receiver.infos) == 1 and receiver.infos[0]["path"].startswith("B"), receiver.infos
         assert receiver.infos[0]["pageCount"] == 1 and not receiver.infos[0]["error"]
 
-    with patch.dict(sys.modules, {"fitz": fake_fitz}), patch.object(connector_module, "PixmapProvider", cache):
+    with patch.dict(sys.modules, {"fitz": fake_fitz}), patch.object(connector_module, "PixmapProvider", cache), \
+         patch.object(connector_module, "check_document_file"):
         try:
             # A 已进入渲染后 close/openB，replace 只能移除 pending，不能取消 A。
             connector, receiver = new_connector()

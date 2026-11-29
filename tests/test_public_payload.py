@@ -33,23 +33,17 @@ def main():
         plugin.mkdir(parents=True)
         assert module.verify(root)["status"] == "BLOCK"
     sys.path.insert(0, str(ROOT / "build/tools"))
-    from export_cuda_source import selected_sources
+    from source_snapshot import files_for_repo
 
-    exported = {path.as_posix() for path in selected_sources(ROOT)}
-    required_documents = {
-        "docs/RELEASE_3.0.2_DRAFT.md",
-        "docs/RELEASE_CUDA_3.0.2_DRAFT.md",
-        "docs/RELEASE_3.0.2_REVIEW.md",
-        "docs/RELEASE_3.0.3_DRAFT.md",
-        "docs/RELEASE_CUDA_3.0.3_DRAFT.md",
-        "docs/RELEASE_3.0.3_ACCEPTANCE.md",
-        "docs/RELEASE_3.0.3_REVIEW.md",
-    }
-    assert required_documents <= exported, sorted(required_documents - exported)
-    assert "CLAUDE.md" not in exported
-    assert "cleanup-old-artifacts.ps1" not in exported
-    assert all((ROOT / name).is_file() for name in required_documents)
-    print("Public payload privacy and CUDA release-document export regressions passed.")
+    selected = {path.as_posix() for path in files_for_repo(ROOT, public=True)}
+    required_documents = {"docs/BUILD_WINDOWS_WINML.md", "docs/PLUGIN_API.md", "docs/README.md"}
+    assert required_documents <= selected
+    assert not {"docs/BUILD_WINDOWS_CUDA.md", "docs/BUILD_WINDOWS_CUDA_en.md", "docs/GPU_TIER_BUILD.md", "docs/README_CUDA_PLUGIN.md"} & selected
+    assert "CLAUDE.md" not in selected
+    assert "cleanup-old-artifacts.ps1" not in selected
+    assert not any(name.startswith(("docs/history/", "build/retained/")) for name in selected)
+    print("Public payload privacy and Windows ML documentation checks passed.")
+
 
 
 class UpstreamSourcePrivacyTests(unittest.TestCase):

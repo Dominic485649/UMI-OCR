@@ -57,6 +57,8 @@ class ParagraphParse:
         :param text_blocks: 文本块对象列表
         :return: 排序后的文本块列表
         """
+        if not text_blocks:
+            return text_blocks
         # 封装块单元
         units = self._get_units(text_blocks, self.get_info)
         # 执行分析

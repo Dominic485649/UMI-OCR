@@ -49,13 +49,15 @@ Item {
     // 通过在翻译文件中定义 languageScale 可以单独修改这种语言的缩放。
     property string languageScale: qsTr("1.0")
     
-    Component.onCompleted: {
+    function applyLanguageScale() {
         const s = parseFloat(languageScale)
-        if(!isNaN(s)) {
+        if(Number.isFinite(s) && s > 0) {
             textScale = s
         }
         else {
             console.warn("语言缩放系数无法应用：", languageScale)
         }
     }
+    onLanguageScaleChanged: applyLanguageScale()
+    Component.onCompleted: applyLanguageScale()
 }

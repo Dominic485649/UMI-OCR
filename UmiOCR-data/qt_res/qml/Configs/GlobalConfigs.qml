@@ -10,6 +10,7 @@ import "../ApiManager"
 
 Configs {
     id: gRoot
+    alignEditorColumn: true
     lazyPanel: true
     property bool autoInitialize: true
     property bool documentUiEnabled: false

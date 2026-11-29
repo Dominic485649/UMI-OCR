@@ -2,6 +2,7 @@
 
 import argparse
 import email.parser
+import json
 import re
 from pathlib import Path
 
@@ -90,12 +91,25 @@ def section(title, lock_path, site_packages):
             missing.append(f"{name}=={version}")
             continue
         directory, metadata = item
+        installed_version = metadata.get('Version')
+        displayed_version = version
+        source = source_url(name, version, metadata)
+        if installed_version != version:
+            markers = [directory / marker for marker in ('UMI_RUNTIME_PROFILE.json', 'UMI_RUNTIME_SUBSET.json') if (directory / marker).is_file()]
+            if len(markers) != 1:
+                raise RuntimeError(f'{name}: installed version differs from its input lock without an explicit derived profile')
+            derived = json.loads(markers[0].read_text('utf-8'))
+            if (not installed_version or installed_version.split('+', 1)[0] != version
+                    or derived.get('version') != installed_version):
+                raise RuntimeError(f'{name}: derived version/profile does not match the upstream input pin')
+            displayed_version = f'{installed_version}（派生；原始输入锁：{version}）'
+            source = derived.get('sourceUrl') or source
         rows.append(
             "| {name} | {version} | {license} | {source} | {notices} |".format(
                 name=escape(name),
-                version=escape(version),
+                version=escape(displayed_version),
                 license=escape(license_text(metadata)),
-                source=escape(source_url(name, version, metadata)),
+                source=escape(source),
                 notices=escape(notice_files(directory)),
             )
         )

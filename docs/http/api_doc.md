@@ -71,7 +71,6 @@ URL：`/api/doc/get_options`
 
 ```json
 {
-    "ocr.preset": {"type":"enum", "default":"accuracy"},
     "ocr.detModel": {"type":"enum", "default":"PP-OCRv6_medium"},
     "ocr.recModel": {"type":"enum", "default":"PP-OCRv6_medium"},
     "ocr.docOrientation": {"type":"boolean", "default":true},
@@ -115,7 +114,7 @@ URL：`/api/doc/get_options`
 
 | 键                      | 默认值                        | 类型/范围 | 说明 |
 | ----------------------- | ----------------------------- | --------- | ---- |
-| `ocr.preset`            | `"accuracy"`                  | `speed` / `balanced` / `accuracy` / `custom` | 主动选预设会覆盖受管值；自定义任一受管值时传 `custom`。 |
+| `ocr.preset`（仅旧输入兼容） | 不传则不展开 | `speed` / `balanced` / `accuracy` / `custom` | 当前查询不返回此项，GUI 不显示；前三种旧值覆盖受管字段，自定义参数请用 `custom` 或不传。 |
 | `ocr.detModel`          | `"PP-OCRv6_medium"`           | 固定枚举 | 当前 PP-OCRv6 CUDA 插件固定使用 medium 检测模型。 |
 | `ocr.recModel`          | `"PP-OCRv6_medium"`           | 固定枚举 | 当前 PP-OCRv6 CUDA 插件固定使用统一多语言模型，不提供识别语言包参数。 |
 | `ocr.docOrientation`    | `true`                        | 布尔 | 文档方向分类。 |

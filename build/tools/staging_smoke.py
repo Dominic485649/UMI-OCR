@@ -55,6 +55,15 @@ def configure_runtime(data_root):
         str(data_root / "dependencies.zip"),
     ]
     handles = []
+    if (data_root / 'shared-runtime.json').is_file():
+        from runtime_archive_bootstrap import prepare_archives
+        from shared_runtime_bootstrap import dll_paths, host_groups
+
+        archives = [Path(path) for path in prepare_archives(data_root, kind='host')]
+        groups = host_groups(data_root, archives)
+        sys.dont_write_bytecode = True
+        sys.path[:0] = [str(group.site) for group in groups]
+        handles.extend(os.add_dll_directory(str(path)) for path in dll_paths(groups))
     pyside = site_packages / "PySide6"
     if pyside.is_dir():
         handles.append(os.add_dll_directory(pyside))

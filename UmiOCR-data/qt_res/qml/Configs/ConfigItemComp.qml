@@ -19,12 +19,21 @@ Item {
     property string title: "" // 标题，可不填
     property var origin: undefined // 起源参数（静态）
     property bool advanced: false // true时是高级选项
+    property bool hasEditor: false
+    property real editorLeadingWidth: 0 // 输入框左侧操作占用的宽度
+    readonly property bool alignedEditor: hasEditor && !!configs && configs.alignEditorColumn === true
+    readonly property real lineHeight: size_.line + size_.spacing
+    readonly property real editorTopInset: alignedEditor && configs.stackEditorTitles ? lineHeight : 0
+    readonly property real editorLeft: alignedEditor ? configs.editorLeftFor(itemRoot) : 0
+    function editorWidth(oldRatio) {
+        return alignedEditor ? Math.max(0, width - editorLeft - 1) : width * oldRatio
+    }
 
     anchors.left: parent.left
     anchors.right: parent.right
     clip: true
     // 这个选项是高级选项，且设置页未开启高级模式，则高度为0隐藏
-    height: (advanced&&!configs.advanced) ? 0 : (size_.line + size_.spacing)
+    height: (advanced&&!configs.advanced) ? 0 : lineHeight + editorTopInset
     visible: !(advanced&&!configs.advanced)
 
     // 初始化只读规范值，禁止控件重建时反向提交。
@@ -72,13 +81,19 @@ Item {
     
     // 左边 标题
     Text_ {
+        objectName: "configRowTitle"
         text: title
         anchors.left: parent.left
-        anchors.right: parent.right
         anchors.leftMargin: size_.smallSpacing
-        anchors.rightMargin: Math.max(size_.line, parent.width * 0.52)
+        width: {
+            const gap = size_.smallSpacing
+            if(!itemRoot.alignedEditor) return Math.max(0, parent.width - Math.max(size_.line, parent.width * 0.52) - gap)
+            if(itemRoot.editorTopInset) return Math.max(0, parent.width - 2 * gap)
+            return Math.max(0, itemRoot.editorLeft - itemRoot.editorLeadingWidth - 2 * gap)
+        }
         elide: Text.ElideRight
         anchors.verticalCenter: parent.verticalCenter
+        anchors.verticalCenterOffset: -itemRoot.editorTopInset / 2
         clip: true
     }
     // 背景

@@ -35,7 +35,7 @@ def load_module(name, path):
 
 CHECKER = load_module("model_settings_i18n_checker", ROOT / "build/tools/model_settings_i18n.py")
 LANGUAGES = CHECKER.LANGUAGES
-TECHNICAL_IDENTITIES = {"Flash Attention", "f16", "q8_0", "NVIDIA CUDA 12.6", "PP-OCRv6_medium", "PaddleOCR-VL 1.6", "PaddleOCR-VL1.6", "OCR", "JSON", "JSONL", "Markdown", "Cyberpunk"}
+TECHNICAL_IDENTITIES = {"Flash Attention", "f16", "q8_0", "NVIDIA CUDA 12.6", "NVIDIA CUDA 12.9", "PP-OCRv6_medium", "PaddleOCR-VL 1.6", "PaddleOCR-VL1.6", "OCR", "JSON", "JSONL", "Markdown", "Cyberpunk"}
 PRESERVED_TERMS = ("[[x1,y1],[x2,y2]]", "fullPage", "imageOnly", "textOnly", "PP-OCRv6_medium", "PaddleOCR-VL 1.6", "PP-DocLayoutV3", "inference.json", "mmproj-*.gguf", "gpu:N", "gpu:0", "Turing sm75", "BT.2390", "DXGI", "llama-server", "f16", "q8_0")
 
 

@@ -189,7 +189,7 @@ def main():
     # A real invalid-device start exercises the worker's CUDA-only failure
     # path without importing Paddle into this host process.
     api = Api({"device": "gpu:99", "preprocessThreads": 1})
-    error = api.start({"taskType": "screenshot"})
+    error = api.start({"taskType": "batch"})
     assert error.startswith("[Error]") and "NVIDIA GPU" in error
 
     # 引擎在未 start 时必须拒绝推理，且对非图像输入给出解码错误码。

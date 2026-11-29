@@ -34,7 +34,30 @@ def main():
                 matched = "禁止的基础包源码内容" in result.stdout and "命中 PaddleOCRVL" in result.stdout
                 assert matched == (poisoned or relative == "other/ui_unlock.py"), result.stdout
                 assert "InvokeMethodOnNull" not in result.stdout, result.stdout
-    print("Base audit legacy-id versus implementation boundary regression passed.")
+    cases = (
+        ('source/docs/RELEASE_PaddleVL_DRAFT.md', False),
+        ('source/docs/nested/PaddleOCR-VL.md', False),
+        ('UmiOCR-data/PaddleVL.md', True),
+        ('source/PaddleVL.md', True),
+        ('source/docs/PaddleVL.py', True),
+        ('source/docs/PaddleVL.gguf', True),
+        ('source/docs/llama-server.exe', True),
+        ('source/docs/PaddleVL/README.md', True),
+    )
+    for relative, forbidden in cases:
+        with tempfile.TemporaryDirectory(prefix='umi-base-doc-audit-') as directory:
+            root = Path(directory)
+            document = root / relative
+            document.parent.mkdir(parents=True)
+            document.write_text('Independent plugin documentation\n', encoding='utf-8')
+            result = subprocess.run(
+                [powershell, '-NoProfile', '-File', str(ROOT / 'build/windows/Audit-Package.ps1'),
+                 '-PackageRoot', str(root), '-Kind', 'base', '-LocalCandidate'],
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding='utf-8', errors='replace',
+            )
+            assert result.returncode != 0  # 微型夹具缺运行时，不把整体失败误记为包验收。
+            assert ('禁止的发布内容:' in result.stdout) == forbidden, result.stdout
+    print('Base audit boundaries passed: 6 legacy-id cases and 8 documentation/name cases.')
 
 
 if __name__ == "__main__":

@@ -299,15 +299,16 @@ def verify_archive(root, archive, *, source_hashes=None):
 class RuntimeArchiveLayout:
     """An audited logical view. Missing/corrupt archives never fall back to disk."""
 
-    def __init__(self, root, *, source_hashes=None, manifest_name=MANIFEST_NAME):
+    def __init__(self, root, *, source_hashes=None, manifest_name=MANIFEST_NAME, recover_externalized_inputs=False):
         self._containers = {}
         try:
-            self._initialize(root, source_hashes=source_hashes, manifest_name=manifest_name)
+            self._initialize(root, source_hashes=source_hashes, manifest_name=manifest_name,
+                             recover_externalized_inputs=recover_externalized_inputs)
         except BaseException:
             self.close()
             raise
 
-    def _initialize(self, root, *, source_hashes=None, manifest_name=MANIFEST_NAME):
+    def _initialize(self, root, *, source_hashes=None, manifest_name=MANIFEST_NAME, recover_externalized_inputs=False):
         self.root = plain_path(root)
         self.source_hashes = normalize_source_hashes(source_hashes)
         self.disk_files = tree_files(self.root)
@@ -426,12 +427,30 @@ class RuntimeArchiveLayout:
         inputs = document.get("inputs_manifest")
         _checksum(inputs, "input inventory")
         inputs_name = canonical_relative(inputs.get("path"))
-        if inputs_name != INPUTS_NAME or inputs_name not in self.disk_files:
+        if inputs_name != INPUTS_NAME:
             raise LayoutError("Missing original input inventory")
-        path = self.disk_files[inputs_name]
-        if path.stat().st_size != inputs["bytes"] or sha256_file(path) != inputs["sha256"]:
-            raise LayoutError("Changed original input inventory")
-        inventory = read_json(path)
+        if inputs_name in self.disk_files:
+            path = self.disk_files[inputs_name]
+            if path.stat().st_size != inputs["bytes"] or sha256_file(path) != inputs["sha256"]:
+                raise LayoutError("Changed original input inventory")
+            inventory = read_json(path)
+        elif recover_externalized_inputs:
+            # 最简分发会将此审计清单外置。只在能恢复原始大小和SHA的字节时读取，
+            # 不改原树、不放宽摘要，也不把恢复记录当作上游来源证明。
+            files = {entry["logical_path"]: {"bytes": entry["bytes"], "sha256": entry["sha256"], "source": entry["source"]}
+                     for entry in self.entries.values()}
+            inventory = None
+            for binding in ("external-hashes-supplied", "self-recorded-not-external-source-proof"):
+                candidate = {"schema_version": 1, "files": files, "source_binding": binding}
+                raw = (json.dumps(candidate, ensure_ascii=False, sort_keys=True, indent=2) + "\n").encode("utf-8")
+                if len(raw) == inputs["bytes"] and sha256_bytes(raw) == inputs["sha256"]:
+                    inventory = candidate
+                    break
+            if inventory is None:
+                raise LayoutError("Missing original input inventory; exact digest recovery failed")
+            self.recovered_input_inventory = {"bytes": len(raw), "sha256": sha256_bytes(raw)}
+        else:
+            raise LayoutError("Missing original input inventory")
         records = {}
         for entry in self.entries.values():
             source = entry["source"]
@@ -529,8 +548,9 @@ class RuntimeArchiveLayout:
                 "source_binding": "external-hashes-verified" if self.source_hashes is not None else "not-proven-by-layout"}
 
 
-def load_layout(root, *, source_hashes=None, manifest_name=MANIFEST_NAME):
-    return RuntimeArchiveLayout(root, source_hashes=source_hashes, manifest_name=manifest_name)
+def load_layout(root, *, source_hashes=None, manifest_name=MANIFEST_NAME, recover_externalized_inputs=False):
+    return RuntimeArchiveLayout(root, source_hashes=source_hashes, manifest_name=manifest_name,
+                               recover_externalized_inputs=recover_externalized_inputs)
 
 
 def verify_layout(root, *, source_hashes=None, manifest_name=MANIFEST_NAME):

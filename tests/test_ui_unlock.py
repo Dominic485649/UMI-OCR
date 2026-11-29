@@ -8,6 +8,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import shutil
 from pathlib import Path
 import sys
 import tempfile
@@ -22,6 +23,7 @@ from py_src.tag_pages import page_registry
 from py_src.plugins_controller import plugins_controller as plugins
 
 DLL = None
+OLD_DLL = None
 
 
 class UiUnlockTests(unittest.TestCase):
@@ -43,7 +45,7 @@ class UiUnlockTests(unittest.TestCase):
 
     def test_missing_and_unknown_features(self):
         self.assertFalse(unlock.probe_ui_unlock(self.root).enabled)
-        with patch.object(unlock, '_program_root', return_value=self.root), patch.dict(os.environ, {'UMI_UI_UNLOCK': '1'}):
+        with patch.object(unlock, '_program_root', return_value=self.root), patch.object(os, 'environ', {**os.environ, 'UMI_UI_UNLOCK': '1'}):
             self.assertFalse(unlock.get_ui_unlock_state().enabled)
         self.assertFalse(unlock.is_ui_feature_enabled('unknown-feature'))
         self.assertTrue(unlock.is_ui_feature_enabled(''))
@@ -72,7 +74,7 @@ class UiUnlockTests(unittest.TestCase):
         class Query:
             def __call__(self, abi):
                 self.argtypes, self.restype
-                return 1 if abi == 1 else 0
+                return 1 if abi == 2 else 0
         module = SimpleNamespace(UmiUiUnlock_Query=Query())
         def loader(name, **kwargs):
             if name == 'kernel32':
@@ -106,6 +108,15 @@ class UiUnlockTests(unittest.TestCase):
             self.assertIs(unlock.get_ui_unlock_state(), locked)
             self.assertEqual(probe.call_count, 1)
 
+    def test_settings_unlock_is_cached_for_this_process(self):
+        unlock._state = unlock.UiUnlockState(False, "missing")
+        self.assertTrue(unlock.get_ui_unlock_state(settings_unlocked=True).enabled)
+        self.assertEqual(unlock.get_ui_unlock_state().reason, "settings-unlocked")
+
+        dll_state = unlock.UiUnlockState(True, "unlocked", "verified")
+        unlock._state = dll_state
+        self.assertIs(unlock.get_ui_unlock_state(settings_unlocked=True), dll_state)
+
     def test_page_factory_and_cached_class_gated(self):
         calls = []
         class Controller:
@@ -135,8 +146,11 @@ class UiUnlockTests(unittest.TestCase):
         (directory / '__init__.py').write_text('IMPORTED = True\n', encoding='utf-8')
         (directory / 'page.py').write_text('class View: pass\n', encoding='utf-8')
         (directory / 'Page.qml').write_text('import QtQuick 2.15\nItem {}\n', encoding='utf-8')
-        manifest = {'schema_version': 1, 'id': plugin_id, 'name': 'UI fixture', 'version': '3.1.2',
+        manifest = {'schema_version': 1, 'id': plugin_id, 'name': 'UI fixture', 'version': '3.2.0',
                     'host_api': '>=2.9,<3.0', 'platform': ['*'], 'arch': ['*'],
+                    'runtime': {'vl_pipeline': 'winml-ort-v1', 'closure_lock': 'winml-runtime.json',
+                                'winml_bundle_sha256': '0' * 64, 'process_boundary': {
+                                    'type': 'separate-worker-stdio-ipc', 'entry': 'worker.py'}},
                     'capabilities': [{'type': kind, 'entry': 'api:Api', 'config': {
                         'global_options': {'title': kind, 'type': 'group'},
                         'local_options': {'type': 'group'}}} for kind in ('ocr', 'document')],
@@ -162,8 +176,8 @@ class UiUnlockTests(unittest.TestCase):
         selector = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(selector)
         for public in (False, True):
-            for name in ('unlock.cpp', 'CMakeLists.txt', 'version.rc', 'build-r1/Release/Umi-OCR-UIUnlock.dll'):
-                self.assertTrue(selector.is_excluded(Path('build/private/ui-unlock-v1') / name, public=public))
+            for name in ('unlock.cpp', 'CMakeLists.txt', 'version.rc', 'build/Release/UNLOCK-UI.dll'):
+                self.assertTrue(selector.is_excluded(Path('build/private/ui-unlock-v2') / name, public=public))
             self.assertFalse(selector.is_excluded(Path('UmiOCR-data/py_src/utils/ui_unlock.py'), public=public))
         self.assertNotIn('build/private', '\n'.join(path.as_posix() for path in selector.relative_entries(ROOT)))
 
@@ -175,12 +189,26 @@ class UiUnlockTests(unittest.TestCase):
         result = unlock.probe_ui_unlock(DLL.parent)
         self.assertTrue(result.enabled, asdict(result))
         self.assertIn(result.sha256, unlock._TRUSTED_DLL_SHA256)
+        query = unlock._native_modules[-1].UmiUiUnlock_Query
+        self.assertEqual(query(1), 0)
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows x64 实际 DLL")
+    def test_legacy_dll_is_rejected_even_if_renamed(self):
+        if OLD_DLL is None:
+            self.skipTest("本次未传入旧版 DLL。")
+        old = self.root / OLD_DLL.name
+        shutil.copyfile(OLD_DLL, old)
+        self.assertEqual(unlock.probe_ui_unlock(self.root).reason, "missing")
+        old.rename(self.root / unlock.DLL_NAME)
+        self.assertEqual(unlock.probe_ui_unlock(self.root).reason, "untrusted-content")
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--dll', type=Path)
+    parser.add_argument('--old-dll', type=Path)
     args = parser.parse_args()
     DLL = args.dll.resolve() if args.dll else None
+    OLD_DLL = args.old_dll.resolve() if args.old_dll else None
     result = unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromTestCase(UiUnlockTests))
     raise SystemExit(0 if result.wasSuccessful() else 1)

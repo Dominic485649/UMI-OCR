@@ -31,14 +31,38 @@ from .host_api import (
 
 # 3.0 只拒绝明确列出的 Umi-OCR 2.x 随包实现。其他插件（包括第三方
 # OCR/document 插件）仍按通用清单/legacy 契约加载，不以能力类型推断来源。
-KNOWN_PLUGIN_IDS_REQUIRING_3X = frozenset(
+BUNDLED_GPU_PLUGIN_IDS = frozenset(
     {
-        "win32_PaddleOCRv6_CPU",
         "win32_PaddleOCRv6_CUDA",
         "win32_PaddleOCRVL_1_6",
     }
 )
+KNOWN_PLUGIN_IDS_REQUIRING_3X = BUNDLED_GPU_PLUGIN_IDS | {"win32_PaddleOCRv6_CPU"}
 KNOWN_PLUGIN_MIN_VERSION = "3.0.0"
+RETIRED_PPOCR_IDS = frozenset({"win32_PaddleOCRv6_CUDA", "win32_PaddleOCRv6_CPU"})
+_WINML_BUNDLED = {
+    "win32_PaddleOCRv6_WinML": ("ocr_pipeline", "runtime.lock.json", "runtime/UmiOCR-WindowsMLWorker.exe"),
+    "win32_PaddleOCRVL_1_6": ("vl_pipeline", "winml-runtime.json", "worker.py"),
+}
+
+
+def retiredOcrReason(pluginId):
+    if isinstance(pluginId, str) and pluginId in RETIRED_PPOCR_IDS:
+        return tr('旧 PP-OCR 插件 {plugin_id} 已从 3.2.0 退役，请安装 PP-OCRv6 Windows ML 并明确选择 CPU 或 DirectML。',
+                  plugin_id=pluginId)
+    return ""
+
+
+def checkWinMLCutover(pluginId, manifest=None):
+    """只约束本项目退役或接替的身份，不扩大到第三方插件。"""
+    retired = retiredOcrReason(pluginId)
+    if retired or pluginId not in _WINML_BUNDLED:
+        return retired
+    if (manifest is None or not manifest.winmlProfile
+            or not re.fullmatch(r"[0-9]{1,4}(?:\.[0-9]{1,4}){2}", manifest.version)
+            or parseVersion(manifest.version) < (3, 2, 0)):
+        return tr('请安装 3.2.0 或更新的 Windows ML 插件及匹配的运行包；旧 Paddle 后端不会加载。')
+    return ""
 
 
 # 插件状态
@@ -197,6 +221,7 @@ class PluginManifest:
         "dllDirs",
         "priority",
         "closureLock",
+        "winmlProfile",
         "health",
         "i18nFile",
         "modelDownloads",
@@ -225,6 +250,7 @@ class PluginManifest:
         self.dllDirs = []
         self.priority = PRIORITY_APPEND
         self.closureLock = ""
+        self.winmlProfile = False
         self.health = None
         self.i18nFile = ""
         self.modelDownloads = {}
@@ -369,10 +395,36 @@ def loadManifest(pluginId, pluginDir, translator=None):
     manifest.vendorDirs = [str(v) for v in _asList(runtime.get("vendor_dirs"))]
     manifest.dllDirs = [str(v) for v in _asList(runtime.get("dll_dirs"))]
     manifest.closureLock = str(runtime.get("closure_lock") or "")
+    if manifest.id in _WINML_BUNDLED:
+        profile_key, lock, worker = _WINML_BUNDLED[manifest.id]
+        process = runtime.get("process_boundary")
+        manifest.winmlProfile = (runtime.get(profile_key) == "winml-ort-v1"
+                                 and manifest.closureLock == lock and isinstance(process, dict)
+                                 and process.get("entry") == worker and process.get("type") == "separate-worker-stdio-ipc"
+                                 and not any((manifest.vendorDirs, manifest.dllDirs, manifest.pythonArchives,
+                                              manifest.resourceArchives, "shared_runtime" in runtime))
+                                 and (profile_key != "vl_pipeline" or bool(re.fullmatch(
+                                     r"[0-9a-f]{64}", str(runtime.get("winml_bundle_sha256", ""))))))
     priority = str(runtime.get("priority") or PRIORITY_APPEND).strip().lower()
     if priority not in (PRIORITY_APPEND, PRIORITY_PREPEND):
         return None, tr('runtime.priority 只能是 "{priority_append}" 或 "{priority_prepend}" 。', priority_append=PRIORITY_APPEND, priority_prepend=PRIORITY_PREPEND)
     manifest.priority = priority
+    if "shared_runtime" in runtime:
+        # 共享组只允许独立 worker 消费；发现阶段只校验声明，不加载组或插件代码。
+        from shared_runtime_bootstrap import SharedRuntimeError, validate_binding
+
+        boundary = runtime.get("process_boundary")
+        if (manifest.id not in BUNDLED_GPU_PLUGIN_IDS or not isinstance(boundary, dict)
+                or boundary.get("type") != "separate-worker-stdio-ipc"
+                or manifest.vendorDirs or manifest.dllDirs or manifest.pythonArchives or manifest.resourceArchives
+                or manifest.closureLock != "runtime.lock.json"
+                or matchVersionRange("2.9", manifest.hostApi)
+                or not matchVersionRange("2.10", manifest.hostApi)):
+            return None, tr('共享运行时只能由兼容 Host API 2.10 的独立 worker 使用。')
+        try:
+            validate_binding(runtime["shared_runtime"])
+        except SharedRuntimeError as exc:
+            return None, str(exc)
 
     capabilities = _asList(raw.get("capabilities"))
     if not capabilities:

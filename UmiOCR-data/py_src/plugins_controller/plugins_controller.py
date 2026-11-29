@@ -54,6 +54,7 @@ from .manifest import (
     adaptLegacyPluginInfo,
     checkCompatibility,
     checkKnownPluginMigration,
+    checkWinMLCutover,
     hasManifest,
     loadManifest,
     loadTranslator,
@@ -267,7 +268,7 @@ class _PluginsControllerClass:
             translator = None
             probe, err = loadManifest(name, pluginDir)
             if probe:
-                reason = checkKnownPluginMigration(name, probe.version)
+                reason = checkWinMLCutover(name, probe) or checkKnownPluginMigration(name, probe.version)
                 if reason:
                     record.manifest = probe
                     record.state = STATE_INCOMPATIBLE
@@ -285,7 +286,7 @@ class _PluginsControllerClass:
         else:
             # 已知无清单的 2.x 实现必须在导入 PluginInfo / 挂载运行时前拒绝。
             # 不按能力类型、第三方身份或来源屏蔽一般 legacy 插件。
-            reason = checkKnownPluginMigration(name, legacy=True)
+            reason = checkWinMLCutover(name) or checkKnownPluginMigration(name, legacy=True)
             if reason:
                 record.state = STATE_INCOMPATIBLE
                 record.message = reason

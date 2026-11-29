@@ -273,9 +273,21 @@ Item {
             delete qmlapp.globalConfigs.configDict.ocr
             return
         }
-        // 新配置按插件注册表顺序选择；已有有效选择仍由 Configs 原样恢复。
-        const preferred = Object.keys(localOptions)[0]
-        if(preferred) globalOptions.api.default = preferred
+        // Configs 将不再注册的旧 ID 归一化为默认值；仅改变这次的有效默认，
+        // 不改用户文件，也不把 NVIDIA 序号用作 DirectML 适配器序号。
+        const winml = "win32_PaddleOCRv6_WinML"
+        const saved = UmiSettings.value("Global", "ocr.api", "")
+        const fromCpu = saved === "win32_PaddleOCRv6_CPU"
+        const fromCuda = saved === "win32_PaddleOCRv6_CUDA"
+        const retired = fromCpu || fromCuda
+        const canMigrate = retired && localOptions.hasOwnProperty(winml)
+        globalOptions.api.default = canMigrate ? winml : globalOptions.api.optionsList[0][0]
+        if(retired) globalOptions.api.persistDefault = false
+        if(canMigrate && globalOptions[winml].device) {
+            const group = Object.assign({}, globalOptions[winml])
+            group.device = Object.assign({}, group.device, {default: fromCpu ? "cpu" : "gpu", persistDefault: false})
+            globalOptions[winml] = group
+        }
         qmlapp.globalConfigs.configDict.ocr = globalOptions // 写入全局预配置
     }
     // 未安装任何 OCR 后端时的提示。

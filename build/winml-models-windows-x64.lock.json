@@ -1,0 +1,67 @@
+{
+  "format": "umi-winml-onnx-models-v1",
+  "namespace": "PaddlePaddle",
+  "localDerivation": {
+    "role": "doc_unwarp",
+    "change": "Expose the existing GridSample grid without modifying operators or weights",
+    "bytes": 31684184,
+    "sha256": "6b82eab7bc0cc26ef45acfc8b0f3f73f579a2c9a949a55eb28380b773ef341cc",
+    "preparedConfigSha256": "9ed97b651db864f569e4fecd6784bbdbbc7a0b3929a0f824ccb130498669ebff"
+  },
+  "models": {
+    "doc_orientation": {
+      "repository": "PP-LCNet_x1_0_doc_ori_onnx",
+      "revision": "7330ab7039123e46af2dc03154b9969aa412c61d",
+      "license": "apache-2.0",
+      "onnxBytes": 6788069,
+      "onnxSha256": "af9a0a4f317ff0709ce752067807f819cb15d883f8ecad89f28df1c6ee2d9c92",
+      "configBytes": 766,
+      "configGitBlob": "be5ff4a823ed0dc4fb6fa8e228608ba9ab9fc01d"
+    },
+    "doc_unwarp": {
+      "repository": "UVDoc_onnx",
+      "revision": "3bcf535371727d11e783101f79a504c68848aae3",
+      "license": "apache-2.0",
+      "onnxBytes": 31684150,
+      "onnxSha256": "54cab30dc2cf347b4f3d6971c833b1c3d84f5ef17280f1f6d15796bff20e63d6",
+      "configBytes": 330,
+      "configGitBlob": "7157cf42439ba68cc2e4149def1d8961025afeb9"
+    },
+    "textline_orientation": {
+      "repository": "PP-LCNet_x1_0_textline_ori_onnx",
+      "revision": "7fdcf3cf7061163eda7183b224aa334bd33068f7",
+      "license": "apache-2.0",
+      "onnxBytes": 6777816,
+      "onnxSha256": "38aa97cd4be591e0ad304e659f07ba30d946f27a63315433f6659c69c8778345",
+      "configBytes": 735,
+      "configGitBlob": "61977592412f3529cf153ed9c904f6700cb8b9a6"
+    },
+    "text_detection": {
+      "repository": "PP-OCRv6_medium_det_onnx",
+      "revision": "61323801669c338b7891481ec7bac61ce31b576a",
+      "license": "apache-2.0",
+      "onnxBytes": 62032837,
+      "onnxSha256": "eb13b44b25bb36f89528b68720af8a61d9cf381176107f465db1757b65d086e1",
+      "configBytes": 886,
+      "configGitBlob": "1c5c05809877e4c7385f899019fff0ac9017ca80"
+    },
+    "text_recognition": {
+      "repository": "PP-OCRv6_medium_rec_onnx",
+      "revision": "50c7eacafc52fa7bcf4194e8cd08e46f8558504b",
+      "license": "apache-2.0",
+      "onnxBytes": 76554979,
+      "onnxSha256": "9c09abf0957f7968c7586464b7397b84ad2387a0497a351af40e9acc71b673ba",
+      "configBytes": 150580,
+      "configGitBlob": "c53a96fcd315a86cb4748d2746f3d90941e1c6d8"
+    },
+    "document_layout": {
+      "repository": "PP-DocLayoutV3_onnx",
+      "revision": "46bbdf188bb0a772c08aed74882ce7e51a8f1ea6",
+      "license": "apache-2.0",
+      "onnxBytes": 130502049,
+      "onnxSha256": "45bf71750b00739a41fc209f132eb104a4d6b5bb29483c9078164d8b87cf28ba",
+      "configBytes": 1482,
+      "configGitBlob": "ed7472400b398e0e0e032893f7986b32692980e7"
+    }
+  }
+}

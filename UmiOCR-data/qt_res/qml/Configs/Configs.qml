@@ -95,6 +95,15 @@ Item {
     property var configDict: { } // 定义字典，静态参数，key为嵌套
     onConfigDictChanged: { if(autoLoad && isChangedInit) Qt.callLater(reload) }
     property alias panelComponent: panelComponent // 自动生成的组件
+    property bool alignEditorColumn: false // 全局设置按面板坐标对齐，任务页保持原布局
+    readonly property bool stackEditorTitles: alignEditorColumn && panelContainer.width < size_.line * 31
+    readonly property real editorColumnX: Math.round(panelContainer.width * (stackEditorTitles ? 0.42 : 0.50))
+    function editorLeftFor(item) {
+        // 显式读取每一级 x，让 QML 在组缩进或面板大小变化时重新计算。
+        let offset = 0
+        for(let node = item; node && node !== panelContainer; node = node.parent) offset += node.x
+        return Math.max(0, editorColumnX - offset)
+    }
     // 只描述展示位置；引用不会进入本页 originDict/valueDict 或持久化类别。
     property var panelLayout: null
     onPanelLayoutChanged: { if(isChangedInit && panelBuilt) Qt.callLater(initPanelComponent) }
@@ -303,7 +312,8 @@ Item {
             }
             if(!flag) { // 未有存储项或类型检查不合格，则取默认值
                 val = config.default
-                setValue(key, val) // 存储
+                // 有效迁移默认只参与本次读取；用户显式修改时仍可正常保存。
+                if(config.persistDefault !== false) setValue(key, val)
                 console.log(`${key} 取默认值 ${val}`)
             }
             config.fullKey = key // 记录完整key
@@ -522,6 +532,8 @@ Item {
         clip: true // 溢出隐藏
         property alias ctrlBar: ctrlBar // 控制栏的引用
         property alias advanced: configs.advanced // 高级标志的引用
+        property int currentGroupIndex: -1 // 仅展示状态，不写入用户配置。
+        property string navigationGroupKey: "" // 显式定位在布局收敛时保持；用户滚动后交回滚动跟踪。
         // destroy() 的旧组可暂留在 children；只枚举本轮登记的外层活动组件。
         function activeGroupItems() {
             return configs.compList.filter(item => item.parent === panelContainer && item.title !== undefined)
@@ -530,28 +542,82 @@ Item {
         function getGroupList() {
             return activeGroupItems().map(item => ({title: item.title, advanced: item.advanced}))
         }
-        // 滚到一个外层配置组的位置
+        function syncCurrentGroup() {
+            const groups = activeGroupItems()
+            const selected = groups.findIndex(group => group.key === navigationGroupKey && group.visible && group.height > 0)
+            if(selected >= 0) {
+                currentGroupIndex = selected
+                return
+            }
+            navigationGroupKey = ""
+            const top = Math.max(0, ScrollBar.vertical.position * panelContainer.height) + size_.line
+            let current = -1
+            for(let i = 0; i < groups.length; i++) {
+                const group = groups[i]
+                if(!group.visible || group.height <= 0) continue
+                if(current < 0 || group.y <= top + 1) current = i
+                else break
+            }
+            currentGroupIndex = current
+        }
+        function scrollToItem(item, index) {
+            const groups = activeGroupItems()
+            navigationGroupKey = groups[index].key
+            const height = panelContainer.height
+            const maximum = Math.max(0, height - panelComponent.height)
+            const y = Math.max(0, Math.min(item.mapToItem(panelContainer, 0, 0).y - size_.line, maximum))
+            ScrollBar.vertical.position = height > 0 ? y / height : 0
+            currentGroupIndex = index
+            item.kirakira && item.kirakira()
+        }
+        // 标题列表和滚动目标都来自当前活动组件，不枚举待销毁的 children。
         function scrollToGroup(index) {
-            const children = activeGroupItems()
-            if(index < 0 || index >= children.length) {
+            const groups = activeGroupItems()
+            if(index < 0 || index >= groups.length) {
                 console.error(`无法滚动到${index}，超出范围！`)
                 return
             }
-            const c = children[index]
-            let y = c.y - size_.line
-            let max = panelContainer.height - panelComponent.height
-            if(y < 0) y = 0
-            if(y > max) y = max
-            y = y / panelContainer.height
-            ScrollBar.vertical.position = y
-            c.kirakira && c.kirakira() // 闪烁
+            scrollToItem(groups[index], index)
         }
+        // 支持工作台直达嵌套模型组；展示键不进入规范配置或持久化。
+        function scrollToGroupKey(key) {
+            const groups = activeGroupItems()
+            const item = configs.compList.find(value => value.key === key && value.title !== undefined)
+            if(!item) return false
+            let outer = item
+            while(outer && groups.indexOf(outer) < 0) outer = outer.parent
+            if(!outer) return false
+            scrollToItem(item, groups.indexOf(outer))
+            return true
+        }
+        Connections {
+            target: panelComponent.ScrollBar.vertical
+            function onPositionChanged() { panelComponent.syncCurrentGroup() }
+            function onPressedChanged() {
+                if(panelComponent.ScrollBar.vertical.pressed) panelComponent.navigationGroupKey = ""
+            }
+        }
+        Connections {
+            target: panelComponent.contentItem
+            function onMovingChanged() {
+                if(panelComponent.contentItem.moving) panelComponent.navigationGroupKey = ""
+            }
+        }
+        // 方向键经 ScrollView 步进，不一定触发 Flickable.moving。
+        Keys.onPressed: function(event) {
+            if([Qt.Key_Up, Qt.Key_Down, Qt.Key_PageUp, Qt.Key_PageDown, Qt.Key_Home, Qt.Key_End].includes(event.key)) {
+                navigationGroupKey = ""
+                Qt.callLater(syncCurrentGroup)
+            }
+        }
+        onAdvancedChanged: Qt.callLater(syncCurrentGroup)
 
         Column {
             id: panelContainer
             anchors.fill: parent
             anchors.rightMargin: size_.spacing
             spacing: size_.spacing
+            onHeightChanged: Qt.callLater(panelComponent.syncCurrentGroup)
 
             // 顶部控制栏
             Item {
@@ -841,6 +907,7 @@ Item {
 
         ConfigItemComp {
             id: rootText
+            hasEditor: true
             // 更新UI
             updateUI: ()=>{
                 textInput.text = value()
@@ -851,11 +918,13 @@ Item {
             }
             // 输入框
             Rectangle {
+                objectName: "configEditor"
                 anchors.top: parent.top
                 anchors.bottom: parent.bottom
                 anchors.right: parent.right
                 anchors.margins: 1
-                width: parent.width*0.5
+                anchors.topMargin: rootText.editorTopInset + 1
+                width: rootText.editorWidth(0.5)
                 color: theme.bgColor
                 border.width: 2
                 border.color: theme.coverColor2
@@ -878,6 +947,7 @@ Item {
 
         ConfigItemComp {
             id: rootNumber
+            hasEditor: true
             property string errTips: ""
             // 更新UI
             updateUI: ()=>{
@@ -920,6 +990,7 @@ Item {
                 anchors.bottom: parent.bottom
                 anchors.right: textInputContainer.left
                 anchors.margins: 3
+                anchors.topMargin: rootNumber.editorTopInset + 3
                 color: theme.noColor
                 radius: size_.btnRadius
                 width: errTipsText.width+size_.smallSpacing*2
@@ -936,11 +1007,13 @@ Item {
             // 输入框
             Rectangle {
                 id: textInputContainer
+                objectName: "configEditor"
                 anchors.top: parent.top
                 anchors.bottom: parent.bottom
                 anchors.right: parent.right
                 anchors.margins: 1
-                width: parent.width*0.25
+                anchors.topMargin: rootNumber.editorTopInset + 1
+                width: rootNumber.editorWidth(0.25)
                 color: theme.bgColor
                 border.width: 2
                 border.color: theme.coverColor2
@@ -983,7 +1056,8 @@ Item {
         id: compEnum
 
         ConfigItemComp {
-
+            id: rootEnum
+            hasEditor: true
             property var optionsList: [] // 候选列表原型
             // 更新UI
             updateUI: ()=>{
@@ -1009,11 +1083,13 @@ Item {
 
             ComboBox {
                 id: comboBox
+                objectName: "configEditor"
                 anchors.top: parent.top
                 anchors.bottom: parent.bottom
                 anchors.right: parent.right
                 anchors.margins: 1
-                width: parent.width*0.5
+                anchors.topMargin: rootEnum.editorTopInset + 1
+                width: rootEnum.editorWidth(0.5)
                 model: []
                 onActivated: set() // 仅提交用户选择，刷新 model/currentIndex 不写回配置
 
@@ -1127,6 +1203,8 @@ Item {
 
         ConfigItemComp {
             id: rootFile
+            hasEditor: true
+            editorLeadingWidth: alignedEditor && canDownload ? downloadButton.width + size_.smallSpacing : 0
             // 更新UI
             updateUI: ()=>{
                 textInput.text = value()
@@ -1140,17 +1218,20 @@ Item {
             property bool downloading: downloadState.state === "running" || downloadState.state === "cancelling"
             property bool canDownload: !!origin && !!origin.download && !!sourceConfigs.startModelDownload
 
-            Rectangle {
+            Item {
                 anchors.top: parent.top
+                anchors.topMargin: rootFile.editorTopInset + 1
                 anchors.bottom: parent.bottom
+                anchors.bottomMargin: 1
+                anchors.left: parent.left
                 anchors.right: parent.right
-                anchors.margins: 1
-                width: parent.width*0.5
-                color: theme.bgColor
+                anchors.rightMargin: 1
+                readonly property real inputX: Math.max(0, rootFile.alignedEditor ? rootFile.editorLeft : width - rootFile.width * 0.5)
 
                 // 选择按钮
                 IconButton {
                     id: iconButton
+                    objectName: "configFilePicker"
                     anchors.top: parent.top
                     anchors.bottom: parent.bottom
                     anchors.right: parent.right
@@ -1180,9 +1261,14 @@ Item {
                     visible: rootFile.canDownload
                     anchors.top: parent.top
                     anchors.bottom: parent.bottom
-                    anchors.right: iconButton.left
+                    anchors.right: rootFile.alignedEditor ? pathField.left : iconButton.left
                     anchors.rightMargin: visible ? size_.smallSpacing : 0
-                    width: visible ? Math.max(implicitWidth, size_.line * 2.8) : 0
+                    width: {
+                        if(!visible) return 0
+                        const desired = Math.max(implicitWidth, size_.line * 2.8)
+                        return rootFile.alignedEditor ? Math.min(desired, Math.max(0, parent.inputX - 2 * size_.smallSpacing)) : desired
+                    }
+                    Accessible.name: text_
                     enabled: rootFile.downloadState.state !== "cancelling"
                     text_: rootFile.downloading
                         ? qsTr("取消 %1%").arg(Math.floor(100 * (rootFile.downloadState.received || 0) / Math.max(1, rootFile.downloadState.total || 1)))
@@ -1192,13 +1278,14 @@ Item {
                         else sourceConfigs.startModelDownload(sourceKey)
                     }
                 }
-                // 文本输入框
+                // 文件控件、下载和目录按钮同层，窄窗也不依赖越界点按。
                 Rectangle {
+                    id: pathField
+                    objectName: "configEditor"
                     anchors.top: parent.top
                     anchors.bottom: parent.bottom
-                    anchors.left: parent.left
-                    anchors.right: rootFile.canDownload ? downloadButton.left : iconButton.left
-                    anchors.rightMargin: 2
+                    x: parent.inputX
+                    width: Math.max(0, (rootFile.canDownload && !rootFile.alignedEditor ? downloadButton.x : iconButton.x) - x - 2)
                     color: theme.bgColor
                     border.width: 2
                     border.color: theme.coverColor2
@@ -1258,6 +1345,7 @@ Item {
 
         ConfigItemComp {
             id: rootHotkey
+            hasEditor: true
             property string eventTitle: origin.eventTitle
             property string keysName: ""
             property int readNum: 0 // 记录更新了几次
@@ -1342,11 +1430,13 @@ Item {
             }
 
             Rectangle {
+                objectName: "configEditor"
                 anchors.top: parent.top
                 anchors.bottom: parent.bottom
                 anchors.right: parent.right
                 anchors.margins: 1
-                width: parent.width*0.5
+                anchors.topMargin: rootHotkey.editorTopInset + 1
+                width: rootHotkey.editorWidth(0.5)
                 color: theme.bgColor
 
                 IconButton {

@@ -26,6 +26,9 @@ _directed_spec.loader.exec_module(directed)
 _directed313_spec = importlib.util.spec_from_file_location("umi_directed_release313", Path(__file__).with_name("release313_directed_evidence.py"))
 directed313 = importlib.util.module_from_spec(_directed313_spec)
 _directed313_spec.loader.exec_module(directed313)
+_directed319_spec = importlib.util.spec_from_file_location("umi_directed_release319", Path(__file__).with_name("release319_directed_evidence.py"))
+directed319 = importlib.util.module_from_spec(_directed319_spec)
+_directed319_spec.loader.exec_module(directed319)
 
 PLUGIN_ID = "win32_PaddleOCRv6_CUDA"
 PUBLIC_REPOSITORIES = {
@@ -301,7 +304,7 @@ def git_source_matches(checkout: Path, commit: str, source: dict[str, str]) -> N
         raise ValueError("unexpected trailing Git object data")
 
 
-def verify_source_delivery(record, kind: str, version: str, source: dict[str, str], staging: Path) -> dict:
+def verify_source_delivery(record, kind: str, version: str, source: dict[str, str], staging: Path, *, scope=None) -> dict:
     if not isinstance(record, dict) or record.get("status") != "PASS":
         raise ValueError("source_delivery must explicitly be PASS")
     repositories = record.get("repositories")
@@ -320,7 +323,9 @@ def verify_source_delivery(record, kind: str, version: str, source: dict[str, st
         url, tag, commit = item.get("url"), item.get("tag"), item.get("commit")
         if url not in {PUBLIC_REPOSITORIES[role], PUBLIC_REPOSITORIES[role] + ".git"}:
             raise ValueError("public source URL does not match the product repository")
-        if tag != f"v{version}" or not isinstance(commit, str) or not COMMIT.fullmatch(commit):
+        expected_tag = ("cuda-v3.1.2" if scope == directed319.SCOPE and kind == "gpu"
+                        and role == "cuda" and version == "3.1.2" else f"v{version}")
+        if tag != expected_tag or not isinstance(commit, str) or not COMMIT.fullmatch(commit):
             raise ValueError("public source tag/commit does not match the release")
         refs = public_tag(url, tag, commit, cwd=staging)
         source_matches = role == required
@@ -620,6 +625,8 @@ def verify_current_source(record, kind: str, binding: dict, staging: Path, autho
         return directed.verify(record, kind, binding, staging, authorized, globals())
     if isinstance(record, dict) and record.get("validation_scope") == directed313.SCOPE:
         return directed313.verify(record, kind, binding, staging, authorized, globals())
+    if isinstance(record, dict) and record.get("validation_scope") == directed319.SCOPE:
+        return directed319.verify(record, kind, binding, staging, authorized, globals())
     if isinstance(record, dict) and record.get("validation_scope", "full") not in {"full", BASE_CAPTURE_SCOPE}:
         if record.get("validation_scope") != STARTUP_SCOPE:
             raise ValueError("Unknown current-source validation scope")
@@ -736,12 +743,15 @@ def validate_release_gates(path: Path | None, staging: Path, kind: str, previous
         authorized = document.get("publication_authorized") is True
         if not authorized:
             raise ValueError("publication_authorized must explicitly be true")
+        if directed319.requested(document, kind) and document.get("authorized_skip") != directed319.AUTHORIZED_SKIP:
+            raise ValueError("当期定向发布输入必须明确标出用户授权跳过的唯一门禁。")
     except (OSError, ValueError, TypeError, KeyError) as exc:
         for gate in result.values():
             gate["blockers"] = [str(exc) if isinstance(exc, ValueError) else "Cannot read or bind release-gates inputs."]
         return result
+    scope = directed319.SCOPE if directed319.requested(document, kind) else None
     for name, verifier in (
-        ("source_delivery", lambda: verify_source_delivery(document.get("source_delivery"), kind, version, source, staging)),
+        ("source_delivery", lambda: verify_source_delivery(document.get("source_delivery"), kind, version, source, staging, scope=scope)),
         ("current_source_e2e", lambda: verify_current_source(document.get("current_source_e2e"), kind, binding, staging, authorized)),
     ):
         try:

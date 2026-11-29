@@ -1,6 +1,8 @@
 """最简运行包与外置材料绑定的定向回归。"""
+import hashlib
 import importlib.util
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -10,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("minimal_fixture", ROOT / "build/tools/prepare_minimal_distribution.py")
 m = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(m)
-WORK = ROOT / "build/tmp/minimal-313-20261105-r1/distribution-fixtures"
+WORK = Path(os.environ.get("UMI_TEST_WORK_ROOT", ROOT / "build/tmp/minimal-313-20261105-r1/distribution-fixtures"))
 
 
 class MinimalDistributionTests(unittest.TestCase):
@@ -39,7 +41,8 @@ class MinimalDistributionTests(unittest.TestCase):
             metadata = self.complete
         else:
             plugin = m.IDS[component]
-            self.put("UmiOCR-data/plugins/" + plugin + "/umi-plugin.json", json.dumps({"id": plugin, "version": "3.1.3"}))
+            version = "3.0.7" if component == "cuda" else "3.1.3"
+            self.put("UmiOCR-data/plugins/" + plugin + "/umi-plugin.json", json.dumps({"id": plugin, "version": version}))
             self.put("UmiOCR-data/plugins/" + plugin + "/worker.py", b"print('worker')")
             metadata = self.complete / "LICENSES/plugins" / plugin
         for name, value in (("COPYING", "AGPL original"), ("LICENSE", "MIT original"),
@@ -73,6 +76,25 @@ class MinimalDistributionTests(unittest.TestCase):
         self.assertTrue(all(name.startswith(prefix) for name in result["runtimePayload"]))
         self.assertFalse((self.output / "COPYING").exists())
         m.verify(self.report)
+
+    def test_rtx50_binds_an_independent_source_archive_name(self):
+        self.fixture("cuda")
+        plugin = m.IDS["cuda"]
+        prefix = "UmiOCR-data/plugins/" + plugin + "/"
+        raw = (ROOT / "build/cuda-support-cu129.lock.json").read_bytes()
+        self.put(prefix + "umi-plugin.json", json.dumps({"id": plugin, "version": "3.0.8"}))
+        self.put(prefix + "cuda-support.json", raw)
+        self.put(prefix + "runtime.lock.json", json.dumps({"pluginId": plugin, "version": "3.0.8",
+            "gpuSupportSha256": hashlib.sha256(raw).hexdigest(), "lock": "build/requirements-gpu-plugin-windows-cu129.lock"}))
+        record = m.prepare(self.complete, self.output, "cuda", self.report)
+        self.assertEqual(record["gpuTier"], "cu129")
+        expected = "Umi-OCR-Plugin_cuda_v3.0.8_RTX50_CorrespondingSource.tar.xz"
+        self.assertEqual(record["correspondingSourceArchiveName"], expected)
+        self.assertIn(expected, (self.output / prefix / "SOURCE.txt").read_text("utf-8"))
+        record["gpuTier"] = "cu126"
+        self.report.write_text(json.dumps(record), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "档位"):
+            m.verify(self.report)
 
     def test_unknown_root_and_mixed_plugin_payload_fail_closed(self):
         self.fixture()

@@ -7,8 +7,8 @@ import stat
 import sys
 import threading
 
-DLL_NAME = "Umi-OCR-UIUnlock.dll"
-DLL_ABI = 1
+DLL_NAME = "UNLOCK-UI.dll"
+DLL_ABI = 2
 DOCUMENT_UI_FEATURE = "structured_document_ui"
 _DOCUMENT_UI_PLUGIN_ID = (
     "win32_PaddleOCRVL_1_6"
@@ -17,7 +17,7 @@ _DOCUMENT_UI_FLAG = 1
 _MAX_DLL_BYTES = 1024 * 1024
 # 私有实现不在仓库内；公开宿主仅保留已核验产物的信任绑定和 C ABI。
 _TRUSTED_DLL_SHA256 = frozenset({
-    "7485dd3a492a283e5c46b05df9e9de7059752f166aaf8668bcfa15c5641d892e",
+    "9347a03a8a7c1ea0ba4314eb271d70ea45fed141cea277987b82e5d78d9d3b54",
 })
 _state = None
 _state_lock = threading.Lock()
@@ -124,14 +124,17 @@ def probe_ui_unlock(program_root):
         return UiUnlockState(False, "invalid")
 
 
-def get_ui_unlock_state():
+def get_ui_unlock_state(*, settings_unlocked=False):
+    """读取进程级 UI 能力。启动时可合并已确认的配置解锁。"""
     global _state
     with _state_lock:
         if _state is None:
             _state = probe_ui_unlock(_program_root(__file__))
             if not _state.enabled and _state.reason not in {"missing", "unsupported-platform"}:
                 from umi_log import logger
-                logger.warning("UI 解锁 DLL 未通过校验，相关界面保持关闭；HTTP 能力不受影响。")
+                logger.warning("UI 解锁 DLL 未通过校验。")
+        if settings_unlocked and not _state.enabled:
+            _state = UiUnlockState(True, "settings-unlocked")
         return _state
 
 

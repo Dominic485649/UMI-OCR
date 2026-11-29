@@ -1,0 +1,72 @@
+{
+  "format": "umi-pymupdf-local-source-lock-v1",
+  "target": "Windows-x64-cp313",
+  "pythonVersion": "3.13.16",
+  "pymupdf": {
+    "version": "1.28.0",
+    "revision": "e9cdfc9e7fe3260efcc9d28713903f075ab05bce",
+    "filename": "pymupdf-1.28.0.tar.gz",
+    "bytes": 87637751,
+    "sha256": "e53f3567403a92da15caa9e7ae0164327fff48817e9f40175367fb9de524258d",
+    "url": "https://files.pythonhosted.org/packages/8e/e9/6d6c5d6c0a3551bffd47681a6240caf941727f195b45593cf20ab36f018f/pymupdf-1.28.0.tar.gz",
+    "excludedUpstreamWheelSha256": "e01e90fd86abfeb37ceb921eddb951f988a11d45ff6ce6b7664f2039849068ec"
+  },
+  "mupdf": {
+    "version": "1.29.0",
+    "releaseKind": "upstream-development-snapshot",
+    "url": "https://github.com/ArtifexSoftware/mupdf.git",
+    "revision": "baaa3b237ad85c6afcb23dc3e4b827a3bfb0a0cb",
+    "gitlinks": {
+      "thirdparty/brotli": "2523f3314501aa5c90e561922b2e668b3ccee26e",
+      "thirdparty/cmark-gfm": "74e0f5b6b62bbdd1e262c92f4bb2c6c871c6307e",
+      "thirdparty/curl": "f43c6fbb2dbdf68dfdd0f0c3399e3711a621614a",
+      "thirdparty/extract": "8750ac39c30a0d65119b426b5a491c5b8e8bf674",
+      "thirdparty/freeglut": "d5e2256d571b3ef66fb60716c99e35e9d3e570a2",
+      "thirdparty/freetype": "0a0221a1347e2f1e07c395263540026e9a0aa7c7",
+      "thirdparty/gumbo-parser": "61bd4e736c3b342e592f65be0d65ec6a0acd8dcb",
+      "thirdparty/harfbuzz": "c28ba35a1e6dc4b6b32e2b1d11fd2a408f6c86bb",
+      "thirdparty/jbig2dec": "dc15c39bbbddc90f79c14563d2eb5a794106be8f",
+      "thirdparty/lcms2": "d69c64417c4a33a4629957fc0e08f4f4c5abcc3d",
+      "thirdparty/leptonica": "7fbe9ea76d1e0c48a02b2ed371d24f92c7bac40c",
+      "thirdparty/libjpeg": "627faae398468d5d11e3d694dc325432f734b5c4",
+      "thirdparty/mujs": "e892c9fdbbddba94e52f656ccb378ed4885e30cc",
+      "thirdparty/openjpeg": "957029eb875eee1118743f200cb86da9d8289de2",
+      "thirdparty/tesseract": "ad0f76d971946512a62c933f490c8111877eddaa",
+      "thirdparty/zint": "7a9fdd6cd00cd5bfd0082705d934c13ef84f25e1",
+      "thirdparty/zlib": "da607da739fa6047df13e66a2af6b8bec7c2a498",
+      "thirdparty/zxing-cpp": "742aef959e12a41eda494df78fd567c2e715ff57"
+    }
+  },
+  "sdk": {
+    "publisher": "Python Software Foundation",
+    "filename": "python.3.13.16.nupkg",
+    "url": "https://api.nuget.org/v3-flatcontainer/python/3.13.16/python.3.13.16.nupkg",
+    "sha512Base64": "TGEhuRTpWtRifDR4r/GEhmg/cGMqtwB4kOCkt1QhXnCmdDE3Dict3iLJI1xrsNSRbXGyCwLEhe6qa5Rd2s376w=="
+  },
+  "buildWheels": [
+    {
+      "filename": "pipcl-13-py3-none-any.whl",
+      "bytes": 57557,
+      "url": "https://files.pythonhosted.org/packages/b4/4b/4930e6df579dcd239585ec8a477e57c1158c9e8e1f956d27669760de458a/pipcl-13-py3-none-any.whl",
+      "sha256": "b32e0d65a403a52eb8c2da546ba5566dff09aab6373e27b9ab5b529694757681"
+    },
+    {
+      "filename": "swig-4.3.1-py3-none-win_amd64.whl",
+      "bytes": 2566912,
+      "url": "https://files.pythonhosted.org/packages/28/82/bb4c482352bbf50e1c595ddf3ed699a9265257ca0093d0bb65f28aa52a19/swig-4.3.1-py3-none-win_amd64.whl",
+      "sha256": "efec16327029f682f649a26da726bb0305be8800bd0f1fa3e81bf0769cf5b476"
+    },
+    {
+      "filename": "libclang-18.1.1-py2.py3-none-win_amd64.whl",
+      "bytes": 26415083,
+      "url": "https://files.pythonhosted.org/packages/0b/2d/3f480b1e1d31eb3d6de5e3ef641954e5c67430d5ac93b7fa7e07589576c7/libclang-18.1.1-py2.py3-none-win_amd64.whl",
+      "sha256": "4dd2d3b82fab35e2bf9ca717d7b63ac990a3519c7e312f19fa8e86dcc712f7fb"
+    },
+    {
+      "filename": "packaging-26.0-py3-none-any.whl",
+      "bytes": 74366,
+      "url": "https://files.pythonhosted.org/packages/b7/b9/c538f279a4e237a006a2c98387d081e9eb060d203d8ed34467cc0f0b9b53/packaging-26.0-py3-none-any.whl",
+      "sha256": "b36f1fef9334a5588b4166f8bcd26a14e521f2b55e6b9de3aaa80d3ff7a37529"
+    }
+  ]
+}

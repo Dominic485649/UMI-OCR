@@ -19,6 +19,7 @@ def adjacent(name):
 layout = adjacent("runtime_archive_layout")
 packaging = adjacent("package_tar_xz")
 merge = adjacent("merge_runtime")
+gpu_tiers = adjacent("gpu_package_tier")
 FORMAT = "umi-minimal-distribution-v1"
 ROOT = Path(__file__).resolve().parents[2]
 IDS = {"cuda": "win32_PaddleOCRv6_CUDA", "vl": "win32_PaddleOCRVL_1_6"}
@@ -78,7 +79,7 @@ def classifications(root, component):
                 raise ValueError("插件输入包含其它组件运行载荷：" + name)
             if path.name in RUNTIME_AUDITS:
                 external[name] = "runtime-audit"
-            elif path.name == "Umi-OCR-UIUnlock.dll" or any(part in {".settings", ".pre_settings", ".plugins_state", "__pycache__", "logs", "temp_doc", ".download"} for part in parts):
+            elif path.name.casefold() in {"umi-ocr-uiunlock.dll", "unlock-ui.dll"} or any(part in {".settings", ".pre_settings", ".plugins_state", "__pycache__", "logs", "temp_doc", ".download"} for part in parts):
                 raise ValueError("输入混有用户状态/私有文件：" + name)
             else:
                 runtime[name] = path
@@ -93,7 +94,7 @@ def classifications(root, component):
     return metadata, version, plugin, entries, runtime, external
 
 
-def legal_files(metadata):
+def legal_files(metadata, component=None):
     result = {}
     for name in LEGAL_NAMES:
         path = metadata / name
@@ -103,6 +104,10 @@ def legal_files(metadata):
     if licenses.is_dir():
         for name, path in layout.tree_files(licenses).items():
             if name.startswith("plugins/") or path.name == "RELEASE_EVIDENCE.md":
+                continue
+            # 完整来源树保留这些原件；纯本体不分发 NVIDIA 运行库，推理插件也不分发 QtWebEngine。
+            if (component == "base" and name.startswith("evidence/nvidia/")
+                    or component in IDS and name.startswith("QtWebEngine/")):
                 continue
             license_name = not path.suffix and path.name.upper().startswith(("LICENSE", "COPYING", "NOTICE", "COPYRIGHT", "AUTHORS", "PATENTS"))
             if license_name or path.suffix.lower() in {".txt", ".md", ".html"} or path.name == "model-rights.json" or "third-party-notices" in path.name.lower():
@@ -126,7 +131,7 @@ def external_metadata(original, supplied, component, version):
     return supplied, payload(supplied)
 
 
-def prepare(root, output, component, report, *, source_url=None, metadata_root=None):
+def prepare(root, output, component, report, *, source_url=None, metadata_root=None, shared_runtime=False, host_stage=None):
     root, output, report = (work_path(path, component) for path in (root, output, report))
     if output.exists() or report.exists() or not output.parent.is_dir() or not report.parent.is_dir():
         raise ValueError("运行暂存/清单必须是已有父目录中的新路径")
@@ -135,6 +140,7 @@ def prepare(root, output, component, report, *, source_url=None, metadata_root=N
     if merge.running_processes(root):
         raise ValueError("完整输入正在运行，不改变其来源边界")
     metadata, version, plugin, entries, runtime, external = classifications(root, component)
+    gpu_tier = gpu_tiers.tier(root, component, version) if plugin else None
     metadata_payload = None
     if metadata_root is not None:
         metadata, metadata_payload = external_metadata(metadata, metadata_root, component, version)
@@ -143,14 +149,35 @@ def prepare(root, output, component, report, *, source_url=None, metadata_root=N
         if merge.running_processes(metadata):
             raise ValueError("外置材料正在被运行")
     before = {name: layout.sha256_file(path) for name, path in entries.items()}
-    legal = legal_files(metadata)
+    legal = legal_files(metadata, component if shared_runtime else None)
+    shared_record = {}
+    evidence = {}
+    if shared_runtime:
+        if host_stage is not None:
+            host_stage = layout.plain_path(host_stage)
+        runtime, evidence, shared_record = adjacent('shared_runtime_projection').project(root, component, runtime, host_stage=host_stage)
+    evidence_root = report.with_name(report.stem + '-shared-inputs')
+    if evidence and evidence_root.exists():
+        raise ValueError('不覆盖共享运行时外置证据')
     output.mkdir()
     copied = {}
     for name, path in runtime.items():
         target = output / name
         target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(path, target)
-        copied[name] = before[name]
+        if isinstance(path, bytes):
+            with target.open('xb') as stream:
+                stream.write(path)
+            copied[name] = layout.sha256_bytes(path)
+        else:
+            shutil.copy2(path, target)
+            copied[name] = layout.sha256_file(path)
+    if evidence:
+        evidence_root.mkdir()
+        for name, data in evidence.items():
+            target = evidence_root / layout.canonical_relative(name)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with target.open('xb') as stream:
+                stream.write(data)
     # 最小许可仅保留一份；第三方运行包自带许可保持原位和原字节。
     prefix = Path() if component == "base" else Path("UmiOCR-data/plugins") / plugin
     for name in ("COPYING", "LICENSE"):
@@ -185,7 +212,8 @@ def prepare(root, output, component, report, *, source_url=None, metadata_root=N
     source_record = output / prefix / "SOURCE.txt"
     if source_record.exists():
         raise ValueError("运行根已有源码指引，不覆盖")
-    source_name = f"Umi-OCR{'-Plugin' if plugin else ''}_{component}_v{version}_CorrespondingSource.tar.xz"
+    source_name = (gpu_tiers.source_archive_name(component, version, gpu_tier) if plugin
+                   else f"Umi-OCR_base_v{version}_CorrespondingSource.tar.xz")
     source_record.write_text(f"组件：{component} {version}\n此为最简运行包，完整对应源码独立提供。\n"
         f"对应源码：{source_name}\n从取得本运行包的同一交付位置免费取得相同版本的独立对应源码包。\n"
         + (f"公开源码位置：{source_url}\n" if source_url else "本地候选尚未公开发布；正式分发前必须提供有效的对应源码位置。\n")
@@ -196,14 +224,21 @@ def prepare(root, output, component, report, *, source_url=None, metadata_root=N
         raise ValueError("分包过程中输入或运行副本发生变化")
     record = {"format": FORMAT, "component": component, "version": version, "status": "PASS",
         "scope": "MINIMAL_LAYOUT_AND_SOURCE_BINDING_ONLY", "publicReleaseAuthorized": False,
+        **({"gpuTier": gpu_tier} if gpu_tier else {}),
         "createdUtc": datetime.now(timezone.utc).isoformat(), "completeRoot": str(root), "metadataRoot": str(metadata),
         "runtimeRoot": str(output), "completePayload": before, "runtimePayload": actual,
-        "unchangedRuntime": {name: before[name] for name in runtime}, "externalFiles": external,
+        "unchangedRuntime": {name: before[name] for name, path in runtime.items() if name in before and path == entries[name]},
+        "externalFiles": external,
         "legalInputs": {name: layout.sha256_file(path) for name, path in legal.items()}, "archivedNotices": archive_notices,
         "correspondingSourceArchiveName": source_name, "sourceUrl": source_url,
         "inputBytes": sum(path.stat().st_size for path in entries.values()),
         "runtimeBytes": sum(path.stat().st_size for path in layout.tree_files(output).values()),
         "driverSha256": layout.sha256_file(__file__)}
+    if evidence:
+        record['sharedProjection'] = shared_record
+        record['sharedHostStage'] = str(host_stage) if host_stage is not None else None
+        record['sharedInputsRoot'] = str(evidence_root)
+        record['sharedInputs'] = {name: layout.sha256_bytes(raw) for name, raw in evidence.items()}
     if metadata_payload is not None:
         if payload(metadata) != metadata_payload:
             raise ValueError("分包过程中外置完整材料发生变化")
@@ -226,13 +261,28 @@ def verify(report, *, mutable=()):
             or any(actual_complete.get(name) != checksum for name, checksum in before.items() if name not in mutable)
             or payload(output) != record["runtimePayload"]):
         raise ValueError("最简载荷或外置材料与清单不匹配")
-    original_metadata, version, _, _, runtime, _ = classifications(root, record["component"])
+    original_metadata, version, plugin, _, runtime, _ = classifications(root, record["component"])
+    if plugin:
+        actual_tier = gpu_tiers.tier(root, record["component"], version)
+        if actual_tier is not None and (record.get("gpuTier") != actual_tier or record.get("version") != version
+                or record.get("correspondingSourceArchiveName") != gpu_tiers.source_archive_name(record["component"], version, actual_tier)):
+            raise ValueError("运行档位、归档与对应源码记录不一致")
     if "externalMetadataPayload" in record:
         _, actual_metadata = external_metadata(original_metadata, record["metadataRoot"], record["component"], version)
         if actual_metadata != record["externalMetadataPayload"]:
             raise ValueError("外置对应源码或许可材料与分包清单不匹配")
     elif Path(record["metadataRoot"]) != original_metadata:
         raise ValueError("完整输入不能指向未绑定的其它材料根")
+    if 'sharedProjection' in record:
+        source_root = record['sharedHostStage']
+        projected, evidence, info = adjacent('shared_runtime_projection').project(
+            root, record['component'], runtime, host_stage=Path(source_root) if source_root else None)
+        if (info != record['sharedProjection'] or payload(Path(record['sharedInputsRoot'])) != record['sharedInputs']
+                or {name: layout.sha256_bytes(raw) for name, raw in evidence.items()} != record['sharedInputs']
+                or any(record['runtimePayload'].get(name) != (layout.sha256_bytes(path) if isinstance(path, bytes) else layout.sha256_file(path))
+                       for name, path in projected.items()) or (runtime.keys() - projected.keys()) & record['runtimePayload'].keys()):
+            raise ValueError('共享组、投影后的运行文件或外置输入不匹配')
+        runtime = {name: path for name, path in runtime.items() if projected.get(name) == path}
     expected = {name: record["completePayload"][name] for name in runtime}
     if expected != record["unchangedRuntime"] or any(record["runtimePayload"].get(name) != checksum for name, checksum in expected.items()):
         raise ValueError("最简包改变或遗漏了运行文件")
@@ -249,9 +299,11 @@ def package(record_path, output, source_output, *, formal=False):
     # 公共正式路径须由 finalizer 的门禁调用；本地 CLI 不接受 formal 绕过参数。
     if formal and not record.get("sourceUrl"):
         raise ValueError("正式运行包必须声明明确对应源码下载位置")
+    if formal and 'sharedProjection' in record:
+        raise ValueError('共享最简包还需正式分发端的组合来源与许可验收，当前只生成本地候选')
     metadata = layout.plain_path(record["metadataRoot"])
     fast = adjacent("package_local_review_fast")
-    source = fast.create_fast_archive(metadata, source_output) if metadata != Path(record["completeRoot"]) else None
+    source = fast.create_fast_archive(metadata, source_output) if metadata != Path(record["completeRoot"]) and 'sharedInputsRoot' not in record else None
     if source is None:
         # 独立材料只封装非运行顶层，不能把程序再打进源码包。
         source_stage = source_output.parent / (source_output.name + ".materials")
@@ -265,6 +317,8 @@ def package(record_path, output, source_output, *, formal=False):
                 shutil.copytree(child, source_stage / child.name)
             else:
                 shutil.copy2(child, source_stage / child.name)
+        if 'sharedInputsRoot' in record:
+            shutil.copytree(record['sharedInputsRoot'], source_stage / 'shared-runtime-inputs')
         source = fast.create_fast_archive(source_stage, source_output)
     result = fast.create_fast_archive(Path(record["runtimeRoot"]), output)
     verify(record_path)
@@ -284,14 +338,18 @@ def main():
     parser.add_argument("--report", type=Path, required=True)
     parser.add_argument("--source-url")
     parser.add_argument("--metadata-root", type=Path, help="PaddleVL 独立来源/许可材料根，必须逐文件绑定")
+    parser.add_argument('--shared-runtime', action='store_true')
+    parser.add_argument('--host-stage', type=Path, help='本轮已审定的完整本体候选（插件共享组的提供者）')
     parser.add_argument("--source-output", type=Path)
     parser.add_argument("--package-record", type=Path)
     args = parser.parse_args()
     if args.command == "prepare":
         if not args.root or not args.output or not args.component:
             parser.error("prepare 需要 root、output 和 component")
+        if args.host_stage and not args.shared_runtime:
+            parser.error('--host-stage 需要 --shared-runtime')
         result = prepare(args.root, args.output, args.component, args.report, source_url=args.source_url,
-                         metadata_root=args.metadata_root)
+                         metadata_root=args.metadata_root, shared_runtime=args.shared_runtime, host_stage=args.host_stage)
         print(json.dumps({key: result[key] for key in ("status", "component", "version", "inputBytes", "runtimeBytes", "runtimeRoot")}, ensure_ascii=False))
     elif args.command == "verify":
         result = verify(args.report)

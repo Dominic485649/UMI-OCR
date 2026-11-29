@@ -1,6 +1,6 @@
 # PaddleVL 模型获取
 
-适用：支持模型下载的 Umi-OCR 3.1.3 及 PaddleVL 3.1.3 本地候选。旧版本只有手动导入。公开状态以各 Release 为准。
+适用：Umi-OCR 3.2.0 和 PaddleVL WinML 3.2.0。PaddleVL 适配器与同版 Runtime 要先完整安装；模型另行获取。旧 Paddle 版面三件套不会自动转换，但原文件及现有 GGUF 路径保留。公开状态以各 Release 为准。
 
 ## 下载到哪里
 
@@ -10,10 +10,9 @@
 <用户实际安装的软件>/UmiOCR-data/plugins/win32_PaddleOCRVL_1_6/model/
 ├── PaddleOCR-VL-1.6-GGUF.gguf
 ├── PaddleOCR-VL-1.6-GGUF-mmproj.gguf
-└── PP-DocLayoutV3/
-    ├── inference.json
-    ├── inference.pdiparams
-    └── inference.yml
+└── PP-DocLayoutV3-ONNX/
+    └── document_layout/
+        └── inference.onnx
 ```
 
 路径由宿主发现的插件真实位置决定，不使用开发目录、当前工作目录推测、系统缓存或写死的盘符。下载目录不可写时明确失败，不提权、不静默换位置。
@@ -24,9 +23,9 @@
 | --- | --- | --- |
 | 主 GGUF | [PaddlePaddle/PaddleOCR-VL-1.6-GGUF](https://huggingface.co/PaddlePaddle/PaddleOCR-VL-1.6-GGUF) | 935,769,056 字节 |
 | 视觉投影 GGUF | 同一官方仓库配套文件 | 881,770,560 字节 |
-| 版面模型 | [PaddlePaddle/PP-DocLayoutV3](https://huggingface.co/PaddlePaddle/PP-DocLayoutV3) | 三个推理文件共 132,004,944 字节 |
+| 版面模型 | [PaddlePaddle/PP-DocLayoutV3_onnx](https://huggingface.co/PaddlePaddle/PP-DocLayoutV3_onnx) | 130,502,049 字节 |
 
-主模型/投影锁定 revision `511b09642bb324401f15f97cc23bc67e8f0a291d`；版面模型锁定 `241f8bdfc77a7c7bee915a5057aaee58c235a8d3`。各文件大小与 SHA-256 在插件的 `umi-plugin.json` 中声明。保持官方现有权重，不另选量化档，不修改原始模型字节。模型卡声明 Apache-2.0，适用条件以官方许可为准，不据此新增商标或其它权利主张。
+主模型/投影锁定 revision `511b09642bb324401f15f97cc23bc67e8f0a291d`；版面 ONNX 锁定 `46bbdf188bb0a772c08aed74882ce7e51a8f1ea6`。各文件大小与 SHA-256 在插件的 `umi-plugin.json` 中声明。保持官方现有权重，不另选量化档，不修改原始模型字节。模型卡声明 Apache-2.0，适用条件以官方许可为准，不据此新增商标或其它权利主张。
 
 ## 行为与故障
 
@@ -38,7 +37,7 @@
 - 不解析网页获取随机模型，不执行下载内容，不接管外部模型服务，不在启动时自动联网。
 - 已有外部模型可以继续手动选择，不强制搬迁到 `model/`；主模型与视觉投影须匹配。
 
-PaddleVL 的图片 OCR 需要主模型与投影；完整文档解析还需要 PP-DocLayoutV3。CUDA 插件已包含其配套 PP-OCRv6 模型，不由这些按钮替换。
+Spotting 图片 OCR 只需主 GGUF 与投影；完整文档解析还需 PP-DocLayoutV3 ONNX。选目录时应选择 `document_layout/` 的上一级。PP-OCRv6 Windows ML 已包含封存模型，不由这些按钮替换。
 
 ## 更新与验证边界
 

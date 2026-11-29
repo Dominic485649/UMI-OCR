@@ -143,18 +143,22 @@ Item {
             persistentSelection: true // 丢失焦点时，保留选区
             color: status_==="error"? theme.noColor:theme.textColor
 
-            // 按键事件。响应并拦截：单双击 Ctrl+C ，双击 Ctrl+A
+            // 连续 Ctrl 组合键；普通输入或按住不算双击，清空只能由两次 Ctrl+D 触发。
             property int keyDoubleTime: 300 // 双击毫秒
-            property int lastUpTime: -1 // 上次按键抬起的时间戳。需要截取后8位以免int放不下
+            property double lastUpTime: -1 // 保留完整毫秒值，避免32位回绕误判。
             property int lastKey: -1 // 上次按键的键值
+            property var controlledKeys: ({}) // 各键按下时的组合状态，允许字符键重叠及先松 Ctrl。
             property var listeningKeys: [Qt.Key_A, Qt.Key_C, Qt.Key_D]
-            Keys.onPressed: {
+            Keys.onPressed: function(event) {
+                if(!event.isAutoRepeat && listeningKeys.includes(event.key))
+                    controlledKeys[event.key] = (event.modifiers & Qt.ControlModifier) !== 0
                 if (event.modifiers & Qt.ControlModifier) {
                     if (listeningKeys.includes(event.key)) {
                         event.accepted = true // 拦截按键
-                        const t = Date.now() & 0xFFFFFFFF
+                        if(event.isAutoRepeat) return
+                        const elapsed = Date.now() - lastUpTime
                         // 双击
-                        if(t - lastUpTime <= keyDoubleTime && lastKey==event.key) {
+                        if(elapsed >= 0 && elapsed <= keyDoubleTime && lastKey==event.key) {
                             event.key===Qt.Key_A && resultRoot.selectAll && resultRoot.selectAll()
                             event.key===Qt.Key_C && resultRoot.copyAll && resultRoot.copyAll()
                             event.key===Qt.Key_D && resultRoot.selectAllDel && resultRoot.selectAllDel()
@@ -166,10 +170,12 @@ Item {
                     }
                 }
             }
-            Keys.onReleased: {
-                if (listeningKeys.includes(event.key)) {
-                    lastUpTime = Date.now() & 0xFFFFFFFF
-                    lastKey = event.key
+            Keys.onReleased: function(event) {
+                if (!event.isAutoRepeat && listeningKeys.includes(event.key)) {
+                    const controlled = controlledKeys[event.key] === true
+                    lastUpTime = controlled ? Date.now() : -1
+                    lastKey = controlled ? event.key : -1
+                    delete controlledKeys[event.key]
                 }
             }
         }

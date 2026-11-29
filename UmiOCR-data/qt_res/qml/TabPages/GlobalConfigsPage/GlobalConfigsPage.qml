@@ -12,7 +12,24 @@ TabPage {
     id: tabPage
     property QtObject confComp: qmlapp.globalConfigs.panelComponent
     property var groupList: []
-    function refreshGroupList() { groupList = confComp.getGroupList() }
+    property string requestedGroupKey: ""
+    function refreshGroupList() {
+        groupList = confComp.getGroupList()
+        Qt.callLater(updateGroupPosition)
+    }
+    function updateGroupPosition() {
+        if(requestedGroupKey) {
+            // 纯本体或禁用全部 OCR 插件时没有模型组，回退到可安装／启用的插件组。
+            if(!confComp.scrollToGroupKey(requestedGroupKey)) confComp.scrollToGroupKey("plugins")
+            requestedGroupKey = ""
+        }
+        else confComp.syncCurrentGroup()
+    }
+    function focusGroup(key) {
+        requestedGroupKey = key
+        qmlapp.globalConfigs.ensurePanel()
+        Qt.callLater(updateGroupPosition)
+    }
     onShowPage: {
         qmlapp.globalConfigs.ensurePanel()
         refreshGroupList()
@@ -53,6 +70,14 @@ TabPage {
                                 toolTip: modelData.title
                                 width: scrollView.width
                                 height: size_.line * 2.5
+                                activeFocusOnTab: true
+                                bold_: confComp.currentGroupIndex === index
+                                textColor_: confComp.currentGroupIndex === index ? theme.specialTextColor : theme.textColor
+                                bgColor_: confComp.currentGroupIndex === index ? theme.coverColor2 : "transparent"
+                                borderWidth: visualFocus ? 2 : 0
+                                borderColor: theme.specialTextColor
+                                Accessible.name: modelData.title
+                                Accessible.description: toolTip
                                 onClicked: {
                                     confComp.scrollToGroup(index)
                                 }

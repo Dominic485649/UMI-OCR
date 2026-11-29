@@ -7,7 +7,7 @@
 - `GET /api/backends` 返回已启用的 OCR/document 后端列表，不代表已完成 GPU 健康检查。
 - `GET /api/document/get_options?backendId=current` 返回结构化文档参数。
 - `backendId` 为 `current` 时，在接纳任务时冻结当前 document 后端及有效配置。也可以显式指定已启用插件 ID。
-- 请求选择不会改变 GUI 模型。实际模型资源在 GUI/HTTP/预热之间串行复用，不为每个请求启动重复 CUDA worker。
+- 请求选择不会改变 GUI 模型。实际模型资源在 GUI/HTTP/预热之间串行复用。3.2.0 PaddleVL 版面走 Windows ML，区域识别使用共享 llama.cpp 服务；Spotting 不加载版面模型。
 - 只提供 OCR 能力的插件不能冒充结构化文档后端。
 
 ## 上传与执行
@@ -79,7 +79,7 @@
 
 ## 旧接口兼容
 
-`/api/ocr` 和旧 `/api/doc/*` 的既有响应结构保留。两者增加显式 `backendId` 选择入口；旧文档通过 multipart 表单的 `backendId` 字段指定后端，`json` 仍为既有扁平 options。
+`/api/ocr` 和旧 `/api/doc/*` 的既有响应结构保留。旧文档通过 multipart 表单的 `backendId` 字段指定后端，`json` 仍为既有扁平 options。3.2.0 显式指定退役的 `win32_PaddleOCRv6_CPU` 或 `win32_PaddleOCRv6_CUDA` 会返回 `UNSUPPORTED_CAPABILITY`，不会静默换到 WinML。
 
 旧 `/api/doc/*` 仍是分页渲染/提图后执行文字 OCR，不返回这里的版面、表格、公式与结构化资源协议。旧 `ocr.preset` 只在 HTTP 兼容边界展开，不恢复 GUI 的识别预设。
 

@@ -6,7 +6,8 @@ from pathlib import Path
 import tempfile
 import time
 
-from ..utils.image_decoder import ImageDecodeError, decode_image_pil
+from ..utils.image_decoder import ImageDecodeError, decode_document_image_pil, decode_image_pil
+from ..utils.image_formats import check_document_file
 
 MAX_FILE_BYTES = 64 * 1024 * 1024
 MAX_IMAGE_PIXELS = 32_000_000
@@ -14,9 +15,10 @@ MAX_IMAGE_SIDE = 32_000
 MAX_PREPARED_BYTES = 128 * 1024 * 1024
 
 
-def check_source(source):
-    size = Path(source).stat().st_size
-    if not 0 < size <= MAX_FILE_BYTES:
+def check_source(source, *, single_frame=False):
+    if not single_frame:
+        check_document_file(source)
+    elif not 0 < Path(source).stat().st_size <= MAX_FILE_BYTES:
         raise ImageDecodeError("INPUT_FILE_BUDGET：输入须为非空且不超过 64 MiB。")
 
 
@@ -25,12 +27,12 @@ def check_size(width, height):
         raise ImageDecodeError("IMAGE_DECODE_BUDGET：图片超过 32000 单边或 3200 万像素预算。")
 
 
-def image_frame(source, index=0):
+def image_frame(source, index=0, *, single_frame=False):
     """返回独立 RGB 帧和帧数；TIFF 保留逐页，其他编码与图片 OCR 一样取首帧。"""
     from PIL import Image, ImageOps
     source = Path(source)
-    check_source(source)
     if source.suffix.lower() in {".tif", ".tiff"}:
+        check_source(source, single_frame=single_frame)
         with Image.open(source) as image:
             count = int(getattr(image, "n_frames", 1))
             if not 0 <= index < count:
@@ -57,7 +59,10 @@ def image_frame(source, index=0):
                     oriented.close()
     if index != 0:
         raise ImageDecodeError("此图片仅提供首帧，页号须为 1。")
-    image = decode_image_pil(source, max_pixels=MAX_IMAGE_PIXELS, max_side=MAX_IMAGE_SIDE)
+    if single_frame:
+        check_source(source, single_frame=True)
+    decode = decode_image_pil if single_frame else decode_document_image_pil
+    image = decode(source, max_pixels=MAX_IMAGE_PIXELS, max_side=MAX_IMAGE_SIDE)
     check_size(*image.size)
     return image, 1
 
@@ -78,7 +83,7 @@ class _BoundedWriter:
 @contextmanager
 def prepared_document_input(source, work_root, deadline, cancelled=None, *, single_frame=False):
     source = Path(source).resolve()
-    check_source(source)
+    check_source(source, single_frame=single_frame)
     def check_deadline():
         if cancelled and cancelled():
             raise ImageDecodeError("文档解析已取消。")
@@ -91,7 +96,7 @@ def prepared_document_input(source, work_root, deadline, cancelled=None, *, sing
     root = Path(tempfile.mkdtemp(prefix="document-input-", dir=work_root))
     target = root / "input.png"
     try:
-        image, _count = image_frame(source)
+        image, _count = image_frame(source, single_frame=single_frame)
         try:
             check_deadline()
             with target.open("xb") as stream:

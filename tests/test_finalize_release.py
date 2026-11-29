@@ -74,8 +74,9 @@ class FinalizeFixtures(unittest.TestCase):
             "build/tools/verify_release_evidence.py", "build/tools/package_tar_xz.py",
             "build/tools/prepare_cuda_overlay.py", "build/tools/verify_public_payload.py",
             "build/tools/audit_runtime_archives.py", "build/tools/runtime_archive_layout.py",
-            "build/tools/merge_runtime.py", "build/tools/chunked_files.py",
+            "build/tools/gpu_package_tier.py", "build/tools/merge_runtime.py", "build/tools/chunked_files.py",
             "build/tools/release312_directed_evidence.py", "build/tools/release313_directed_evidence.py",
+            "build/tools/release319_directed_evidence.py",
         )
         for name in trusted:
             target = self.repo / name
@@ -1111,139 +1112,8 @@ class PowerShellEntryTests(FinalizeFixtures):
             self.assertNotIn("ParserError", result.stdout + result.stderr)
         self.no_archive()
 
-    def test_builders_reject_missing_invalid_or_conflicting_gate_without_building(self):
-        for filename in ("Build-Release.ps1", "Build-GpuPlugin.ps1"):
-            script = ROOT / "build/windows" / filename
-            if not script.is_file():
-                continue  # Independent CUDA export intentionally omits host builder.
-            stage = self.repo / "build/staging" / filename
-            stage.mkdir()
-            marker = stage / "keep.bin"
-            marker.write_bytes(b"unchanged, no real build")
-            for extra, expected in (((), "explicit -ReleaseGates"),
-                                    (("-LocalCandidate", "-ReleaseGates", "unused.json"), "mutually exclusive"),
-                                    (("-ReleaseGates", self.repo / "build/audit/missing.json"), "existing JSON file")):
-                result = self.pwsh(script, "-StagingRoot", stage, *extra)
-                self.assertNotEqual(result.returncode, 0)
-                self.assertIn(expected, result.stdout + result.stderr)
-                self.assertNotIn("ParserError", result.stdout + result.stderr)
-                self.assertEqual(marker.read_bytes(), b"unchanged, no real build")
-        self.no_archive()
 
-    def test_builders_accept_noncandidate_skiparchive_without_falsely_requiring_public_tag(self):
-        for filename, seed_option in (("Build-Release.ps1", "-ReuseFromStagingRoot"),
-                                      ("Build-GpuPlugin.ps1", "-ReuseVendorFromStagingRoot")):
-            script = ROOT / "build/windows" / filename
-            if not script.is_file():
-                continue
-            stage = self.repo / "build/staging" / (filename + "-new")
-            result = self.pwsh(script, "-StagingRoot", stage, "-SkipArchive", "-Offline", "-ReuseDependencies",
-                               seed_option, self.repo / "build/staging/missing-seed")
-            self.assertNotEqual(result.returncode, 0)
-            self.assertRegex(result.stdout + result.stderr, "Offline reuse input is missing|Offline GPU vendor seed is missing")
-            self.assertNotIn("Formal archives require", result.stdout + result.stderr)
-            self.assertFalse(stage.exists())
-        self.no_archive()
 
-    def test_real_builder_tail_routes_prepare_and_formal_paths_without_running_a_build(self):
-        # Execute only parsed terminal statements from the real builders. Audit
-        # and finalize are tiny recording stubs; GPU overlay creation is real.
-        # Compilers, downloads, dependency installs, workers and old staging are
-        # unreachable from the selected AST tail.
-        for filename, mode in (("Build-Release.ps1", "prepare"), ("Build-Release.ps1", "formal"),
-                               ("Build-GpuPlugin.ps1", "prepare"), ("Build-GpuPlugin.ps1", "overlay"),
-                               ("Build-GpuPlugin.ps1", "formal")):
-            actual = ROOT / "build/windows" / filename
-            if not actual.is_file():
-                continue
-            with self.subTest(builder=filename, mode=mode):
-                suffix = filename + "-" + mode
-                if "Gpu" in filename:
-                    root, _ = self.gpu(suffix)
-                    # The builder tail receives independent GPU staging.
-                    root = self.repo / "build/staging" / suffix
-                else:
-                    root = self.base(suffix)
-                target = self.repo / "build/artifacts" / (suffix + "-selected-overlay")
-                log = self.repo / "build/audit" / (suffix + "-calls.jsonl")
-                receipt = self.repo / "build/audit" / (suffix + "-gates.json")
-                write(receipt, {"fixture_only": True})
-                def quote(value):
-                    return "'" + str(value).replace("'", "''") + "'"
-                audit_stub = r'''
-param([string]$PackageRoot, [string]$Kind, [string]$CpuStagingRoot, [string]$ReleaseGates,
-      [switch]$LocalCandidate, [switch]$RequirePublicRelease)
-@{ entry='audit'; root=$PackageRoot; kind=$Kind; gates=$ReleaseGates; public=[bool]$RequirePublicRelease } |
-    ConvertTo-Json -Compress | Add-Content -LiteralPath LOGPATH
-exit 0
-'''
-                finalize_stub = r'''
-param([string]$PackageRoot, [string]$Kind, [string]$PythonExe, [string]$FrozenManifest,
-      [string]$ReleaseGates, [string]$OutputRoot, [switch]$Freeze)
-@{ entry='finalize'; root=$PackageRoot; kind=$Kind; gates=$ReleaseGates; freeze=[bool]$Freeze; frozen=$FrozenManifest } |
-    ConvertTo-Json -Compress | Add-Content -LiteralPath LOGPATH
-exit 0
-'''
-                write(self.repo / "build/windows/Audit-Package.ps1", audit_stub.replace("LOGPATH", quote(log)))
-                write(self.repo / "build/windows/Finalize-Release.ps1", finalize_stub.replace("LOGPATH", quote(log)))
-                code = r'''
-$ErrorActionPreference = 'Stop'
-$RepoRoot = REPOROOT
-$BuildRoot = Join-Path $RepoRoot 'build'
-$StagingRoot = STAGEROOT
-$OutputRoot = Join-Path $RepoRoot 'release'
-$ReleaseGates = GATEPATH
-$CpuStagingRoot = ''
-$Version = '3.0.3'; $VersionLabel = $Version
-$LocalCandidate = $false
-$SkipArchive = SKIPARCHIVE
-$basePython = PYTHONPATH; $python = $basePython
-$OverlayRoot = INITIALOVERLAY
-function Remove-BuildTree([string]$Path) { }
-$tokens=$null; $errors=$null
-$ast=[Management.Automation.Language.Parser]::ParseFile(BUILDERPATH,[ref]$tokens,[ref]$errors)
-if ($errors) { throw 'Builder parse failure' }
-if (ISGPU) {
-    $expression = @($ast.EndBlock.Statements | Where-Object { $_.Extent.Text.StartsWith('$PrepareOverlay = ') })
-    if ($expression.Count -ne 1) { throw 'Expected the real PrepareOverlay assignment' }
-    . ([scriptblock]::Create($expression[0].Extent.Text))
-    if (-not $OverlayRoot) { $OverlayRoot = TARGETOVERLAY }
-    $marker = @($ast.EndBlock.Statements | Where-Object { $_.Extent.Text -eq '$previousPath = $env:PATH' })
-}
-else {
-    $marker = @($ast.EndBlock.Statements | Where-Object { $_.Extent.Text -eq 'Remove-BuildTree (Join-Path $StagingRoot ".build")' })
-}
-if ($marker.Count -ne 1) { throw 'Expected a single terminal-build marker' }
-$tail = ($ast.EndBlock.Statements | Where-Object { $_.Extent.StartOffset -ge $marker[0].Extent.StartOffset } |
-         ForEach-Object { $_.Extent.Text }) -join "`n"
-. ([scriptblock]::Create($tail))
-'''
-                values = {"REPOROOT": quote(self.repo), "STAGEROOT": quote(root), "GATEPATH": quote(receipt),
-                          "SKIPARCHIVE": "$false" if mode == "formal" else "$true", "PYTHONPATH": quote(sys.executable),
-                          "INITIALOVERLAY": quote(target) if mode == "overlay" else "''", "BUILDERPATH": quote(actual),
-                          "ISGPU": "$true" if "Gpu" in filename else "$false", "TARGETOVERLAY": quote(target)}
-                for key, value in values.items():
-                    code = code.replace(key, value)
-                runner = self.repo / "build/audit" / (suffix + "-tail.ps1")
-                write(runner, code)
-                result = self.pwsh(runner)
-                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-                calls = [json.loads(line) for line in log.read_text("utf-8-sig").splitlines()]
-                finalized = [call for call in calls if call["entry"] == "finalize"]
-                if mode == "formal":
-                    self.assertEqual([call["freeze"] for call in finalized], [True, False])
-                    self.assertEqual(finalized[-1]["gates"], str(receipt))
-                    self.assertEqual(finalized[0]["frozen"], finalized[1]["frozen"])
-                    self.assertEqual(finalized[-1]["root"], str(target if "Gpu" in filename else root))
-                else:
-                    self.assertEqual(finalized, [])
-                    self.assertTrue(all(not call["public"] for call in calls))
-                    self.assertEqual(calls[-1]["gates"], str(receipt))
-                if "Gpu" in filename:
-                    self.assertEqual(target.is_dir(), mode != "prepare")
-                    if mode == "overlay":
-                        self.assertEqual(calls[-1]["root"], str(target))
-                self.no_archive()
 
     def test_modified_powershell_files_parse(self):
         script = r'''

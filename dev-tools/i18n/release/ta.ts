@@ -2167,6 +2167,14 @@
 <context>
     <name>Navigation</name>
     <message>
+        <source>请在 OCR 功能页选择识别模型；全局设置用于配置模型与设备。</source>
+        <translation>OCR பக்கத்தில் அடையாளம் காணும் மாதிரியைத் தேர்ந்தெடுக்கவும்; மாதிரிகளையும் சாதனங்களையும் பொது அமைப்புகளில் அமைக்கவும்.</translation>
+    </message>
+    <message>
+        <source>请先安装 OCR 插件，再到全局设置启用。</source>
+        <translation>முதலில் OCR செருகுநிரலை நிறுவி, பின்னர் பொது அமைப்புகளில் அதை இயக்கவும்.</translation>
+    </message>
+    <message>
         <location filename="../../../UmiOCR-data/qt_res/qml/TabPages/Navigation/Navigation.qml" line="23"/>
         <source>欢迎使用 Umi-OCR</source>
         <translation>உமி-ஆக்ராவுக்கு வருக</translation>

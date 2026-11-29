@@ -2167,6 +2167,14 @@
 <context>
     <name>Navigation</name>
     <message>
+        <source>请在 OCR 功能页选择识别模型；全局设置用于配置模型与设备。</source>
+        <translation>請在 OCR 功能頁選擇辨識模型；全域設定用於設定模型與裝置。</translation>
+    </message>
+    <message>
+        <source>请先安装 OCR 插件，再到全局设置启用。</source>
+        <translation>請先安裝 OCR 外掛，再到全域設定啟用。</translation>
+    </message>
+    <message>
         <location filename="../../../UmiOCR-data/qt_res/qml/TabPages/Navigation/Navigation.qml" line="23"/>
         <source>欢迎使用 Umi-OCR</source>
         <translation>歡迎使用 Umi-OCR</translation>

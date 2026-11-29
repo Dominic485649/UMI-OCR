@@ -71,5 +71,6 @@ class SingleCode(SingleLine):
         textBlocks = linePreprocessing(textBlocks)  # 预处理
         lines = self.get_lines(textBlocks)  # 获取每一行
         tbs = [self.merge_line(line) for line in lines]  # 合并所有行
-        self.indent(tbs)  # 为每行添加句首缩进
+        if tbs:
+            self.indent(tbs)
         return tbs
