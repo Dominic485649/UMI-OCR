@@ -194,7 +194,9 @@ Item {
     function modelPanelLayout(page) {
         const global = qmlapp.globalConfigs
         const globalRevision = global.definitionRevision
-        const layout = page.defaultPanelLayout().filter(entry => entry.key !== "ocr")
+        const layout = page.defaultPanelLayout().filter(entry => entry.key !== "ocr" && entry.key !== "tbpu")
+        const mission = layout.find(entry => entry.key === "mission")
+        if(mission && page.originDict["tbpu.btns"]) mission.items.unshift({key:"tbpu.btns"})
         const items = []
         if(global.originDict["ocr.api"])
             items.push({key: "ocr.api", sourceConfigs: global, sourceKey: "ocr.api"})
@@ -311,7 +313,7 @@ Item {
                 const fullKey = prefix + key
                 if(option.type === "group") collect(option, fullKey + ".")
                 else if(option.hasOwnProperty("default")) {
-                    info[fullKey] = UmiSettings.contains("ScreenshotOCR", fullKey)
+                    info[fullKey] = !option.uiFixed && UmiSettings.contains("ScreenshotOCR", fullKey)
                         ? UmiSettings.value("ScreenshotOCR", fullKey, option.default) : option.default
                 }
             }

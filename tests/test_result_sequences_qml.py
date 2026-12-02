@@ -59,7 +59,7 @@ Item {
         "coverColor1", "coverColor2", "coverColor3", "coverColor4")}, "fontFamily": "Arial", "dataFontFamily": "Arial"})
     context.setContextProperty("size_", {"line": 24, "smallLine": 16, "text": 14, "smallText": 12,
         "spacing": 8, "smallSpacing": 4, "baseRadius": 4, "btnRadius": 4, "panelRadius": 4})
-    widgets = (ROOT / "UmiOCR-data/qt_res/qml/Widgets").as_uri()
+    widgets = ((data if (data/"qt_res/qml/Widgets").is_dir() else ROOT / "UmiOCR-data") / "qt_res/qml/Widgets").as_uri()
     component = QQmlComponent(engine)
     component.setData(f'''import QtQuick
 import QtQuick.Controls
@@ -73,7 +73,7 @@ ApplicationWindow {{
         id: menu
         objectName: "legacyMenu"
         menuList: [[() => invoked++, "复制图片", "textColor", true, "", [], "copyImage"],
-            {{text: "子菜单", children: [{{text: "保存", action: () => invoked += 10}}]}}]
+            {{text: "子菜单", children: [{{text: "保存", action: () => invoked += 10}}, {{text:"缺失",enabled:false}}, {{text:"其它"}}]}}, {{text:"下面"}}]
     }}
     R.ResultsTableView {{ id: records; objectName: "records"; width: 500; height: 400; autoToBottom: false }}
     function finiteSequence() {{ return !S.isSequence({{length: Infinity}}) && !S.isSequence({{length: NaN}}) }}
@@ -121,6 +121,45 @@ ApplicationWindow {{
     assert root.property("invoked") == 1, "Repeater 转换不能丢失 JS 回调"
     assert js("testRoot.openChild()") is True
     js("testRoot.closeMenus()")
+    from PySide6.QtCore import QPoint, Qt
+    import PySide6
+    PySide6.__path__.append(str(ROOT/'build/staging/321/wheels/PySide6'))
+    from PySide6.QtTest import QTest
+    root.show()
+    root.requestActivate()
+    engine.globalObject().setProperty("ctxMenu",engine.newQObject(menu))
+    for position,direction in ((20,1),(340,-1)):
+        QTest.qWait(150)
+        js(f"ctxMenu.showTips=false;ctxMenu.x={position};ctxMenu.y=30;ctxMenu.open()")
+        QTest.qWait(180)
+        assert js("ctxMenu.visible"), (menu.property("visible"),root.isActive(),js("JSON.stringify([ctxMenu.x,ctxMenu.y,ctxMenu.opened,ctxMenu.opacity])"))
+        QTest.mouseMove(root,QPoint(position+100,84))
+        QTest.qWait(160)
+        assert js("!!ctxMenu.childMenu_ && ctxMenu.childMenu_.visible"), js("JSON.stringify([ctxMenu.visible,ctxMenu.x,ctxMenu.y,ctxMenu.width,ctxMenu.height,ctxMenu.highlighted,ctxMenu.contentItem.mapToItem(null,0,0)])")
+        assert js("ctxMenu.childMenu_.x")*direction>0
+        assert not js("ctxMenu.childMenu_.showTips")
+        QTest.mouseMove(root, QPoint(position + 100 + direction*75, 113))
+        assert js("!!ctxMenu.childMenu_ && ctxMenu.highlighted === 1")
+        child = js("ctxMenu.childMenu_.contentItem.mapToItem(null,25,14)").toPoint()
+        prior = root.property("invoked")
+        QTest.mouseMove(root,child)
+        QTest.mouseClick(root,Qt.LeftButton,Qt.NoModifier,child)
+        QTest.qWait(180)
+        assert root.property("invoked") == prior + 10 and not menu.property("visible")
+    QTest.mouseMove(root, QPoint(500,350))
+    js("ctxMenu.x=20;ctxMenu.open()")
+    QTest.qWait(180)
+    for key in (Qt.Key_Down,Qt.Key_Down,Qt.Key_Right):
+        QTest.keyClick(root,key)
+    QTest.qWait(170)
+    assert js("!!ctxMenu.childMenu_")
+    for i in range(2):
+        QTest.keyClick(root,Qt.Key_Down)
+    assert js("ctxMenu.childMenu_.highlighted") == 2
+    QTest.keyClick(root,Qt.Key_Left)
+    assert js("!ctxMenu.childMenu_")
+    js("testRoot.closeMenus()")
+    root.hide()
     for index, score in enumerate((0, 0.95, None), 1):
         value = {"code": 100, "data": [{"text": "正文"}], "timestamp": index, "time": 0.5,
                  "score": score, "confidenceSupported": score is not None}
@@ -193,6 +232,7 @@ ApplicationWindow {{
 page.pageList=[{info:{key:'A'},obj:({name:'A'})},{info:{key:'B'},obj:({name:'B'})},{info:{key:'C'},obj:({name:'C'})}];
 openPageList=['A','B','C'];showPageIndex=''' + str(active))
         qml_js(tabs, f"moveTabPage({origin},{target})")
+        if min(origin,target)==0: expected=active  # fixed first tab
         assert qml_js(tabs, "showPageIndex") == expected, (origin,target,active,expected)
     qml_js(tabs, '''page.pageList=[
 {info:{key:'A',pluginKey:'plugin-a'},infoIndex:7,obj:({name:'A',enabled:true,showPage:function(){}})},

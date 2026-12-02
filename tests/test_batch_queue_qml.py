@@ -21,8 +21,8 @@ def _value(value):
 
 
 def run(data_root):
-    if sys.version_info[:2] != (3, 13):
-        raise RuntimeError("请使用项目便携 Python 3.13，不使用系统 Python。")
+    if sys.version_info[:2] != (3, 15):
+        raise RuntimeError("请使用项目便携 Python 3.15，不使用系统 Python。")
     if os.environ.get("QT_QPA_PLATFORM", "").lower() in {"offscreen", "minimal"}:
         raise RuntimeError("本测试使用 Windows Qt 平台，不允许 offscreen/minimal。")
     sys.dont_write_bytecode = True
@@ -170,6 +170,14 @@ def run(data_root):
             self.post_calls.append(value)
 
     class OcrManagerStub(QObject):
+        @Slot(str, result="QVariant")
+        def taskSource(self, _key):
+            return None
+
+        @Slot("QVariant", result="QVariant")
+        def modelPanelLayout(self, _page):
+            return []
+
         @Slot("QVariant", str, result="QVariant")
         def deploy(self, _page, _key):
             return {"title": "测试 OCR", "type": "group", "engine": {"default": "stub"}}

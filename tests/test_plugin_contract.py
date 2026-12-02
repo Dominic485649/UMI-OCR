@@ -343,7 +343,7 @@ def _checkMigrationCase(root, pluginId, version, expected, capType="ocr", hostAp
                         and state["capabilities"] == [capType],
                         f"{label} 清单 metadata 仍可显示",
                     )
-            check(summary["host"]["hostApiVersion"] == "2.10", f"{label} Host API 为 2.10")
+            check(summary["host"]["hostApiVersion"] == "2.11", f"{label} Host API 为 2.11")
     finally:
         for name in list(sys.modules):
             if name == pluginId or name.startswith(pluginId + "."):
@@ -704,7 +704,7 @@ def test_end_to_end(tmp):
         set(summary["capabilityTypes"]) >= {"ocr", "document"},
         "宿主上报支持的能力类型",
     )
-    check(host_api.HOST_API_VERSION == "2.10", "独立 worker 可声明共享运行时，旧的 2.x 范围保持兼容")
+    check(host_api.HOST_API_VERSION == "2.11", "独立 worker 可声明共享运行时，旧的 2.x 范围保持兼容")
     PluginServices.reset()
 
 

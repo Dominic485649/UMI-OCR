@@ -25,6 +25,7 @@ TabPage {
 
     // 开始截图
     function screenshot() {
+        qmlapp.imageManager.screenshotManager.selectMode = "drag"
         qmlapp.imageManager.screenshot(screenshotEnd)
     }
 
@@ -245,22 +246,6 @@ TabPage {
         width: visible ? size_.line * 1.5 : 0
 
 
-        Menu {
-            id: modeMenu
-            parent: Qt.application.activeWindow
-            width: 60
-
-            MenuItem {
-                text: qsTr("拖动截屏")
-                onTriggered: qmlapp.imageManager.screenshotManager.selectMode = "drag"
-            }
-            MenuItem {
-                text: qsTr("点击截屏")
-                onTriggered: qmlapp.imageManager.screenshotManager.selectMode = "click"
-            }
-        }
-
-
         Column {
             anchors.top: parent.top
             anchors.left: parent.left
@@ -408,15 +393,6 @@ TabPage {
                         anchors.top: parent.top
                         anchors.bottom: parent.bottom
                         btnList: [
-                            {   icon: "camera-rear",
-                                onClicked: function() {
-                                    const pos = mapToItem(null, 0, height - 25)
-                                    modeMenu.popup(pos)
-                                },
-                                color: theme.textColor,
-                                bgColor: theme.bgColor,
-                                toolTip: tr("截图模式"),
-                            },
                             {
                                 icon: "screenshot",
                                 onClicked: tabPage.screenshot,

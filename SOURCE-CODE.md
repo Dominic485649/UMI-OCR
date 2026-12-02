@@ -1,3 +1,13 @@
+# 3.2.1 源码与依赖
+
+本体源码位于 [UMI-OCR](https://github.com/Dominic485649/UMI-OCR)，插件源码位于 [UMI-OCR_plugins](https://github.com/Dominic485649/UMI-OCR_plugins)。各组件对应源码见各自发布标签。本体提供共享的 [zimg 3.0.6](https://github.com/sekrit-twc/zimg/tree/release-3.0.6) Spline36，桥接代码和锁定构建步骤见本体 build/windows/Build-Spline.ps1。Windows x64 共用 Python 3.15.2，Host API 2.11。下载与构建输入见本体 build/portable-windows.lock、插件 portable-windows.lock 和原生依赖锁。可用同版本 PyPI 项目页查阅 wheel 的上游源码链接。
+
+PDF 使用 PyMuPDF 1.28.2 官方 wheel，包含 MuPDF 1.28.2 原生库和上游声明。按项目约定原样分发，未作专项核验或许可处理。VL 使用 WinML、llama.cpp 和提取自 PaddleX 的文档处理代码。来源和修改记录见插件 doc_core/UPSTREAM.json。完整 PaddleX 和 PaddlePaddle 不属于运行依赖。保留原有适用的第三方来源记录，历史归档摘要不适用于本轮。
+
+---
+
+## 以下为 3.2.0 历史记录
+
 # 3.2.0 对应源码与分发方式
 
 本体、PP-OCR Windows ML 和包含适配器及运行依赖的 PaddleVL 安装包均为 3.2.0。运行包和源码材料分开保存；运行包保留其必需文件、许可与获取源码的说明。

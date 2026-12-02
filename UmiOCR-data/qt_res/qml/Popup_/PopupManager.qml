@@ -9,8 +9,18 @@ import Qt5Compat.GraphicalEffects // 阴影
 import "../Widgets"
 
 Item {
+    readonly property bool modalVisible: maskLayer.visible
     property string gYesText: qsTr("确认") // 全局确定文本
     property string gNoText: qsTr("取消") // 全局取消文本
+
+    Connections {
+        target: typeof UmiUpdates === "undefined" ? null : UmiUpdates
+        function onConfirmRequested(title, prompt, choices) {
+            messageWin.showDialog(title, prompt, (accepted, keys) => UmiUpdates.respond(accepted, keys),
+                                  gYesText, gNoText, "", "", choices)
+        }
+        function onAlert(title, prompt, type) { messageWin.showMessage(title, prompt, type) }
+    }
 
     // ========================= 【对外接口】 =========================
 

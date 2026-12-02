@@ -53,7 +53,7 @@ Button {
             // 关闭按钮
             IconButton {
                 // 未锁定，且主按钮悬停或选中时才显示
-                visible: !qmlapp.tab.barIsLock && (btn.hovered || btn.checked)
+                visible: btn.index > 0 && !qmlapp.tab.barIsLock && (btn.hovered || btn.checked)
                 Layout.alignment: Qt.AlignRight
                 Layout.rightMargin: size_.hTabBarHeight * 0.2
 
@@ -103,7 +103,7 @@ Button {
             acceptedButtons: Qt.LeftButton | Qt.MiddleButton
 
             // 拖拽
-            drag.target: qmlapp.tab.barIsLock ? undefined : parent.parent // 动态启用、禁用拖拽
+            drag.target: btn.index === 0 || qmlapp.tab.barIsLock ? undefined : parent.parent // 动态启用、禁用拖拽
             drag.axis: Drag.XAxis // 只能沿X轴
             drag.threshold: 50 // 起始阈值
             property bool dragActive: drag.active // 动态记录拖拽状态

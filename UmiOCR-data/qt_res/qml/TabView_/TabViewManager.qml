@@ -48,38 +48,20 @@ Item {
 
     function init() { // 需要延迟加载，全局初始化完毕后执行
         page.initListUrl() // 页管理器初始化文件
-        // 从历史记录中搜索仍存在的项
-        const newPage = []
-        const newIndex = []
-        for(let i in openPageList){
-            if(!page.isSavedPageAvailable(openPageList[i])) continue
-            const urlIndex = savedPageIndex(openPageList[i])
-            if(urlIndex == -1){
-                console.error("【Error】上次url历史中的 "+openPageList[i]+" 已经丢失！")
-            }
-            else if(!page.getComp(urlIndex)){
-                console.error("【Error】上次url历史中的 "+openPageList[i]+" 页面组件类未初始化！")
-            } else {
-                newPage.push(openPageList[i])
-                newIndex.push(urlIndex)
-            }
+        const previous = openPageList.length ? Array.from(openPageList) : ["ScreenshotOCR"]
+        openPageList = []
+        addTabPage(-1, 0)
+        let restoredHome = false
+        for(const saved of previous) {
+            if(!page.isSavedPageAvailable(saved)) continue
+            const i = savedPageIndex(saved)
+            if(i < 0 || !page.getComp(i)) continue
+            if(i === 0 && !restoredHome) { restoredHome = true; continue }
+            if(i > 0 && openPageList.includes(infoList[i].key)) continue
+            addTabPage(-1, i)
         }
-        openPageList = [] // 清空当前页面记录，重新添加
-        // 初始为空，默认添加导航页
-        if(newPage.length == 0){
-            addNavi()
-        }
-        else { 
-            let showPageI = showPageIndex // 另起一变量记录showPageIndex，以免受addTabPage的影响。
-            // 初始不为空，添加初始页
-            for(let i in newIndex){
-                addTabPage(i, newIndex[i])
-            }
-            // 初始选中
-            if(!isIndex(showPageI, pageList, "【Warning】初始选中页面失败："))
-                showPageI = 0
-            showTabPage(showPageI)
-        }
+        const target = qmlapp.globalConfigs.getValue("window.startPage")
+        if(!openTabPageByKey(target)) showTabPage(0)
         settings.save()
         console.log("TabViewManager 初始化页面完毕！")
     }
@@ -88,6 +70,7 @@ Item {
 
     // 增： 在 index 处，插入一个 infoList[infoIndex] 标签页。
     function addTabPage(index, infoIndex){ // index=-1 代表尾部插入
+        if(index===0 && pageList.length) return
         if(index<0) index = pageList.length // 尾部添加
         else if(index>pageList.length){
             console.error("【Error】添加标签页失败：页面下标"+index+"超出范围"+pageList.length+"！")
@@ -136,11 +119,12 @@ Item {
 
     // 删：关闭页面（点击关闭按钮），不立刻删除
     function closeTabPage(index){
-        page.closePage(index)
+        if(index > 0) page.closePage(index)
     }
 
     // 删： 在 index 处，删除该标签页。
     function delTabPage(index){
+        if(index <= 0) return
         if(!isIndex(index, pageList, "【Error】删除标签页失败：页面"))
             return
         page.delPage(index)
@@ -167,20 +151,13 @@ Item {
             return
         if(!isIndex(infoIndex, infoList, "【Error】更改标签页失败：信息"))
             return
-        // 检查pageList中是否已有目标页面，有则展示该页
-        for(let i in pageList) {
-            if(pageList[i].info.key === infoList[infoIndex].key) {
-                showTabPage(i)
-                return
-            }
+        const temporary = index > 0 && pageList[index].info.key === "Navigation"
+        const target = openTabPageByKey(infoList[infoIndex].key)
+        if(target && temporary) {
+            delTabPage(index)
+            showTabPageObj(target)
         }
-        // 尚无目标页，则删除原页，新增目标页
-        if(!page.changePage(index, infoIndex)) return
-        bar.changeTab(index, infoList[infoIndex].title)
-        openPageList[index] = infoList[infoIndex].key
-        settings.save() // 改动列表项，需要手动触发保存
-        if(showPageIndex == index) // 若原本是选中的，则改页后要再选中一次
-            showTabPage(index)
+        return target
     }
 
     // 改： 展示 index 页。index=-1 代表尾部
@@ -204,6 +181,7 @@ Item {
 
     // 改： 将一个原本在 index 的页移到 go 处。
     function moveTabPage(index, go){
+        if(index <= 0 || go <= 0) return
         if(!isIndex(index, pageList, "【Error】移动页面失败：起点"))
             return
         if(!isIndex(go, pageList, "【Error】移动页面失败：终点"))

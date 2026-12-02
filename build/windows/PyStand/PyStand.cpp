@@ -307,6 +307,28 @@ int WINAPI
 WinMain(HINSTANCE hInst, HINSTANCE hPrevInst, LPSTR args, int show)
 #endif
 {
+    wchar_t module[32768];
+    DWORD length = GetModuleFileNameW(nullptr, module, 32768);
+    if (!length || length >= 32768) return 3;
+    std::wstring root(module, length);
+    root.resize(root.find_last_of(L"\\") + 1);
+    const auto work = root + L".umi-update\\";
+    if (GetFileAttributesW((work + L"journal.json").c_str()) != INVALID_FILE_ATTRIBUTES) {
+        const auto python = work + L"runtime\\python.exe";
+        auto command = L"\"" + python + L"\" -I -B \"" + work +
+                       L"updater.py\" recover " + std::to_wstring(GetCurrentProcessId());
+        STARTUPINFOW startup{};
+        startup.cb = sizeof(startup);
+        PROCESS_INFORMATION info{};
+        if (!CreateProcessW(python.c_str(), command.data(), nullptr, nullptr, FALSE,
+                            CREATE_NO_WINDOW, nullptr, root.c_str(), &startup, &info)) {
+            MessageBoxW(nullptr, L"更新恢复失败，请保留 .umi-update 文件夹。", L"Umi-OCR", MB_ICONERROR);
+            return 4;
+        }
+        CloseHandle(info.hThread);
+        CloseHandle(info.hProcess);
+        return 0;
+    }
     PyStand ps(PYSTAND_RUNTIME_PATH);
     if (ps.DetectScript() != 0) // 拼接启动脚本路径，并验证存在
     {

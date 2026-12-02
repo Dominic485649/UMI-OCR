@@ -499,6 +499,8 @@ def init(UmiWeb):
         try:
             from .structured_document_server import _safe_path
             _safe_path(dir_path, UPLOAD_DIR)
+            from ..document.projects import new_job
+            new_job()
             os.makedirs(dir_path, exist_ok=False)
         except Exception as e:
             return {"code": 105, "data": f"[Error] Failed to create dir_id: {e}"}

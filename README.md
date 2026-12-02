@@ -1,3 +1,17 @@
+# Umi-OCR 3.2.1 · Windows x64
+
+把本体解压到空目录并运行 Umi-OCR.exe。在首页“当前版本”选择插件下载安装，也可逐项检查更新。请在安装前导出结果，安装完成会重启。富文本预览需要系统 WebView2。
+
+离线安装时，把可信的插件 release.json 与对应程序包放在一起，从首页“离线安装”选中该清单。PP-OCR 只需一个含模型的完整包。PaddleOCR-VL 首次安装还需配套的 _gpu.tar.xz，后续校验通过即可复用已有运行库。已手动解压 VL 程序包的用户可在首页下载或导入运行库。VL 主模型、视觉投影和版面模型在设置中从官方仓库下载或手动导入。
+
+从 3.2.0 迁移时，先退出旧版。在新目录放好原先安装的全部插件，运行 `.\UmiOCR-data\runtime\python.exe -I -B .\UmiOCR-data\updater.py migrate`，选择旧目录并确认。迁移后继续使用原目录。日常可在“关于”手动检查并勾选组件。启动时会在距上次检查超过 6 小时后查询，未经确认不会下载安装。
+
+[本体](https://github.com/Dominic485649/UMI-OCR)使用 v 标签，[两个插件](https://github.com/Dominic485649/UMI-OCR_plugins)分别使用 ppocr-v 和 paddlevl-v 标签。版本可不同，安装组合须满足 Host API、Python ABI 和共享库声明。运行包保留必要声明，其余材料见各发行版的 licenses.tar。
+
+---
+
+## 以下为 3.2.0 历史记录
+
 # Umi-OCR
 
 [中文](README.md) · [English](README_en.md) · [日本語](README_ja.md)

@@ -4,6 +4,7 @@
 
 import QtQuick 2.15
 import QtQuick.Controls 2.15
+import QtQuick.Window 2.15
 
 import ".."
 
@@ -12,7 +13,7 @@ Rectangle {
     // ========================= 【接口】 =========================
 
     // 可设置
-    property real scaleMax: 2.0 // 比例上下限
+    property real scaleMax: 4.0 // 比例上下限
     property real scaleMin: 0.1 // 比例上下限
     property Item overlayLayer // 图片叠加层
     property var border: bRect.border // 边框
@@ -120,6 +121,7 @@ Rectangle {
             imageFullFit() // 初始大小
         }
         else {
+            zoom.stop()
             imageSW = imageSH = 0
             iRoot.scale = 1 
         }
@@ -138,6 +140,7 @@ Rectangle {
 
     // 缩放，传入 flag>0 放大， <0 缩小 ，0回归100%。默认以相框中心为锚点。
     function imageScaleAddSub(flag=0, step=0.1, anchorX=undefined, anchorY=undefined) {
+        zoom.stop()
         if(showImage.status != Image.Ready) return
         const ax = anchorX === undefined ? flickable.width / 2 : anchorX
         const ay = anchorY === undefined ? flickable.height / 2 : anchorY
@@ -145,18 +148,38 @@ Rectangle {
         // 计算缩放比例
         let s = 1.0 // flag==0 时复原
         if (flag > 0) {  // 放大
-            s = Math.round((iRoot.scale + step) * 100) / 100
+            s = iRoot.scale * (1 + step)
             // 禁止大于上限 或 图片填满大小（裁切）
-            const max = Math.max(flickable.width/imageSW, flickable.height/imageSH, scaleMax)
+            const max = Math.min(4,scaleMax)
             if(s > max) s = max
         }
         else if(flag < 0) {  // 缩小
-            s = Math.round((iRoot.scale - step) * 100) / 100
+            s = iRoot.scale / (1 + step)
             // 禁止小于下限 或 图片填满大小（不裁切）
             const min = Math.min(flickable.width/imageSW, flickable.height/imageSH, scaleMin)
             if(s < min) s = min
         }
 
+        applyScale(s, ax, ay, sourcePoint)
+    }
+
+    property real wheelScale: 1
+    property point wheelAnchor
+    property var wheelPoint
+    onWheelScaleChanged: if(zoom.running) applyScale(wheelScale, wheelAnchor.x, wheelAnchor.y, wheelPoint)
+    NumberAnimation {
+        id: zoom
+        target: iRoot
+        property: "wheelScale"
+        duration: 135
+        easing.type: Easing.OutCubic
+    }
+    Connections {
+        target: showImage
+        function onSourceChanged() { zoom.stop() }
+    }
+
+    function applyScale(s, ax, ay, sourcePoint) {
         iRoot.scale = Number(s)
         const newVisualX = (showImageContainer.width - imageSW * iRoot.scale) / 2
         const newVisualY = (showImageContainer.height - imageSH * iRoot.scale) / 2
@@ -170,8 +193,9 @@ Rectangle {
 
     // 图片填满组件，不裁切
     function imageFullFit() {
+        zoom.stop()
         if(showImage.source == "" || imageSW <= 0) return
-        iRoot.scale = Math.min(flickable.width/imageSW, flickable.height/imageSH)
+        iRoot.scale = Math.min(4,scaleMax,flickable.width/imageSW, flickable.height/imageSH)
         // 图片中心对齐相框
         flickable.contentY =  - (flickable.height - showImageContainer.height)/2
         flickable.contentX =  - (flickable.width - showImageContainer.width)/2
@@ -201,6 +225,40 @@ Rectangle {
                 height: sourceSize.height
                 scale: iRoot.scale
                 onStatusChanged: imageStatusChanged(status)
+                // Preserve the original coordinate system for text and ignore-area overlays.
+                Image {
+                    id: detail
+                    objectName: "splineTile"
+                    asynchronous: true
+                    cache: false
+                    z: 0
+                    visible: status === Image.Ready && original === String(showImage.source)
+                    property string original: ""
+                    readonly property real ratio: Screen.devicePixelRatio * iRoot.scale
+                    readonly property real leftEdge: Math.max(0,(flickable.contentX-(parent.parent.width-imageSW*iRoot.scale)/2)/iRoot.scale)
+                    readonly property real topEdge: Math.max(0,(flickable.contentY-(parent.parent.height-imageSH*iRoot.scale)/2)/iRoot.scale)
+                    readonly property real spanX: Math.max(0,Math.min(imageSW-leftEdge,flickable.width/iRoot.scale))
+                    readonly property real spanY: Math.max(0,Math.min(imageSH-topEdge,flickable.height/iRoot.scale))
+                    readonly property string request: [leftEdge,topEdge,spanX,spanY,
+                        Math.max(1,Math.round(spanX*ratio)),Math.max(1,Math.round(spanY*ratio))].join(",")
+                        + "/" + encodeURIComponent(String(showImage.source))
+                    onRequestChanged: redraw.restart()
+                    Timer {
+                        id: redraw
+                        interval: 50
+                        onTriggered: {
+                            if(typeof UmiTiles === "undefined" || !detail.spanX || !detail.spanY || showImage.status!==Image.Ready) {
+                                detail.source = ""
+                                return
+                            }
+                            detail.x=detail.leftEdge; detail.y=detail.topEdge
+                            detail.width=detail.spanX; detail.height=detail.spanY
+                            detail.original=String(showImage.source)
+                            detail.source="image://spline/"+detail.request
+                        }
+                    }
+                    Rectangle { anchors.fill:parent; color:iRoot.color; z:-1 }
+                }
             }
         }
 
@@ -219,8 +277,17 @@ Rectangle {
             if(delta === 0 && wheel.pixelDelta)
                 delta = wheel.pixelDelta.y
             if(delta === 0) return
-            const step = Math.max(0.02, Math.min(0.2, Math.abs(delta) * 0.1 / 120))
-            imageScaleAddSub(delta > 0 ? 1 : -1, step, wheel.x, wheel.y)
+            if(showImage.status !== Image.Ready || !imageSW || !imageSH) return
+            const base = zoom.running ? zoom.to : iRoot.scale
+            const min = Math.min(flickable.width/imageSW, flickable.height/imageSH, scaleMin)
+            const max = Math.min(4,scaleMax)
+            zoom.stop()
+            wheelAnchor = Qt.point(wheel.x, wheel.y)
+            wheelPoint = imagePointAt(wheel.x, wheel.y)
+            wheelScale = iRoot.scale
+            zoom.from = wheelScale
+            zoom.to = Math.max(min, Math.min(max, base * Math.pow(1.1,delta / 120)))
+            zoom.start()
             wheel.accepted = true
         }
     }

@@ -1,3 +1,31 @@
+# 构建 3.2.1
+
+在 PowerShell 7 下使用 Python 3.15 x64、7-Zip、pefile。以 build/staging/321 为工作目录准备官方嵌入包 python.zip，按两个 portable-windows.lock 使用 pip install --require-hashes --no-deps --target 分别安装至 wheels 和 vldeps。pyclipper 1.4.0 的 cp315 本地 wheel 放在工作目录。使用 PyStand 的 Release 启动器（launcher/Release/Umi-OCR.exe），保留 inputs 中已锁定的 HDR 和插件原生资源与模型。构建需要空的 host 子目录，勿在用户安装目录构建。
+
+从本体仓库根目录运行
+
+    ./build/windows/Build-Spline.ps1
+    python build/tools/build_portable.py
+    python ../Umi-OCR-Plugin/tools/build_portable.py ppocr build/staging/321
+    python ../Umi-OCR-Plugin/tools/build_portable.py paddlevl build/staging/321
+    python build/tools/release_component.py host ppocr paddlevl
+
+本地交付件集中在本体仓库的 `release/v<组件版本>/`。本体在根层，两个插件分别在 `ppocr/` 和 `paddlevl/`。例如，三者均为 3.2.1 时可运行以下命令校验。
+
+    python build/tools/check_portable.py release/v3.2.1 release/v3.2.1/ppocr release/v3.2.1/paddlevl
+
+获准发布到 GitHub 时，按各组件的校验清单分别选取文件。本体使用本体仓库的 `v<版本>`，插件使用插件仓库的 `ppocr-v<版本>` 和 `paddlevl-v<版本>`。不要递归上传本地版本目录。
+
+PP-OCR 后续安装和更新共用带模型的完整包。单独保留许可包、清单和发布说明，不再分发精简更新包或单项模型包。
+
+PaddleOCR-VL 程序包内含方向与去扭曲模型，配套的 `_gpu.tar.xz` 包含整个 `resources/llama.cpp/`。两包使用同一个插件发布标签。本体须声明支持 `split_gpu=1`。运行库附件的大小、摘要和文件名同时写入发行清单与本机组件清单。即使插件版本变化，只要运行库文件和新清单一致，就直接复用。
+
+可只构建指定组件。版本取自 about.json 或相应 umi-plugin.json。升级共享 ABI 或库主版本时同步修改兼容声明。版本对应的发行目录下，release.json 与文件名必须保持原样。授权发布前应重新跑迁移、健康检查及设备回归。
+
+---
+
+## 以下为 3.2.0 历史记录
+
 # Windows ML 3.2.0 构建与本地交付
 
 本体、PP-OCRv6 Windows ML、PaddleVL 适配器和运行包本次同为 **3.2.0**；Host API 仍为 2.10。纯本体不含推理插件。本地归档不是公开 Release。

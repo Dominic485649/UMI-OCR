@@ -124,6 +124,11 @@ Configs {
             "title": qsTr("窗口"),
             "type": "group",
 
+            "startPage": {
+                "title": qsTr("启动时显示"),
+                "default": "Navigation",
+                "optionsList": [["Navigation", qsTr("新标签页")]]
+            },
             "startupInvisible": {
                 "title": qsTr("启动时缩小到任务栏"),
                 "default": false,
@@ -937,6 +942,7 @@ Configs {
         }
         if(pluginInfos.pages)
             qmlapp.tab.page.registerPluginPages(pluginInfos.pages)
+        configDict.window.startPage.optionsList = qmlapp.tab.infoList.map(item => [item.key, item.title])
     }
 
 

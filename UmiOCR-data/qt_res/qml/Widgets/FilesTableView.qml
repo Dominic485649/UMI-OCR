@@ -12,6 +12,7 @@ Item {
         {key: "time", title: "耗时"},
         {key: "state", title: "状态"}
     ]
+    property var pasteHandler: null
     property string openBtnText: "选择文件"
     property string clearBtnText: "清空"
     property string defaultTips: "拖入或选择文件"
@@ -297,26 +298,49 @@ Item {
                 IconTextButton {
                     id: openBtn
                     objectName: "filesOpenButton"
-                    visible: parent.width > openBtn.width + clearBtn.width
+                    visible: !!pasteHandler || parent.width > openBtn.width + clearBtn.width
                     anchors.left: parent.left
                     anchors.top: parent.top
                     anchors.bottom: loadingStatus.top
                     anchors.margins: size_.smallSpacing * 0.5
                     icon_: "folder"
-                    text_: openBtnText
+                    text_: pasteHandler && parent.width < size_.line * 13 ? "" : openBtnText
+                    toolTip: openBtnText
+                    color: theme.textColor
+                    bgColor_: theme.coverColor1
                     enabled: fTableRoot.openEnabled
                     opacity: enabled ? 1 : 0.45
                     onClicked: { if(openEnabled) fileDialog.open() }
                 }
                 IconTextButton {
+                    id: pasteBtn
+                    objectName: "filesPasteButton"
+                    visible: !!pasteHandler
+                    anchors.left: openBtn.right
+                    anchors.verticalCenter: openBtn.verticalCenter
+                    anchors.leftMargin: size_.smallSpacing
+                    height: openBtn.height
+                    text_: openBtn.text_ ? qsTr("粘贴") : ""
+                    toolTip: qsTr("粘贴")
+                    icon_: "paste"
+                    color: theme.textColor
+                    bgColor_: theme.coverColor1
+                    enabled: openBtn.enabled
+                    onClicked: pasteHandler()
+                }
+                IconTextButton {
                     id: clearBtn
                     objectName: "filesClearButton"
-                    anchors.right: parent.right
+                    anchors.left: pasteHandler ? pasteBtn.right : undefined
+                    anchors.right: pasteHandler ? undefined : parent.right
+                    color: theme.textColor
+                    bgColor_: theme.coverColor1
                     anchors.top: parent.top
                     anchors.bottom: loadingStatus.top
                     anchors.margins: size_.smallSpacing * 0.5
                     icon_: "clear"
-                    text_: clearBtnText
+                    text_: openBtn.text_ ? clearBtnText : ""
+                    toolTip: clearBtnText
                     enabled: fTableRoot.clearEnabled
                     opacity: enabled ? 1 : 0.45
                     onClicked: requestClear()
@@ -510,7 +534,7 @@ Item {
             }
         }
     }
-    Menu_ { id: rowMenu; objectName: "filesRowMenu" }
+    Menu_ { id: rowMenu; showTips:false; objectName: "filesRowMenu" }
     FileDialog_ {
         id: fileDialog
         title: fileDialogTitle

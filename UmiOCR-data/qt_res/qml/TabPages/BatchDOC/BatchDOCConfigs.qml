@@ -23,7 +23,7 @@ Configs {
 
             "parser": qmlapp.globalConfigs.utilsDicts.getTbpuParser(),
             "btns": {
-                "title": "👈"+qsTr("点击表格，可设置更多内容"),
+                "title": qsTr("忽略区域 · 点击左侧文档设置页码和区域"),
                 "btnsList": [],
             },
             "ignoreArea": {

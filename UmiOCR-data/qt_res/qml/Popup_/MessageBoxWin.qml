@@ -34,10 +34,10 @@ Item {
     }
 
     // 可用独立的记忆 ID 增加“不再弹窗”。
-    function showDialog(title, msg, callback, yesText, noText, type, memoryId) {
+    function showDialog(title, msg, callback, yesText, noText, type, memoryId, choices=null) {
         if(memoryId && qmlapp.globalConfigs.getValue("window.messageMemory").includes(memoryId))
             return
-        createWin(winDialog, {title, msg, callback, yesText, noText, type, memoryId})
+        createWin(winDialog, {title, msg, callback, yesText, noText, type, memoryId, choices})
     }
 
     // 显示一个双选项带倒计时对话窗
@@ -80,6 +80,7 @@ Item {
     function close(winId) {
         if(winDict.hasOwnProperty(winId)) {
             winDict[winId].destroy()
+            delete winDict[winId]
         }
         // 隐藏遮罩层
         qmlapp.popup.hideMask(winId)
@@ -173,7 +174,12 @@ Item {
             property string yesText: ""
             property string noText: ""
             property string memoryId: ""
+            property var choices: null
             property var callback // 回调函数
+            onClosing: close => {
+                close.accepted = false
+                msgComp.onClosed(false)
+            }
 
             visible: true
             width: msgComp.width+msgComp.shadowWidth
@@ -186,6 +192,9 @@ Item {
                 title: win.title // 标题
                 msg: win.msg // 内容
                 type: win.type // 类型
+                choices: win.choices
+                focus: true
+                Keys.onEscapePressed: msgComp.onClosed(false)
                 btnsList: {
                     const buttons = [
                         {"text": yesText, "value": true, "textColor": messageRoot.getYesColor(win.type), "bgColor": theme.specialBgColor},
@@ -199,6 +208,8 @@ Item {
                         const midList = qmlapp.globalConfigs.getValue("window.messageMemory")
                         qmlapp.globalConfigs.setValue("window.messageMemory", [...midList, win.memoryId], false, true)
                         UmiSettings.sync()
+                    } else if (win.choices !== null) {
+                        callback(value, msgComp.selectedKeys)
                     } else {
                         callback(value)
                     }

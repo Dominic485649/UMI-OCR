@@ -52,7 +52,9 @@ QtObject {
     // OCR文本后处理-排版解析
     function getTbpuParser(d=undefined) {
         return {
+            "uiFixed": true,
             "title": qsTr("排版解析方案"),
+            "advanced": true,
             "toolTip": qsTr("按什么方式，解析和排序图片中的文字块"),
             "default": d,
             "optionsList": [

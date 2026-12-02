@@ -274,7 +274,7 @@ Item {
             }
             let flag = false
             // 从配置文件中取值
-            let val = settings.readValue(key, undefined)
+            let val = config.uiFixed ? undefined : settings.readValue(key, undefined)
             // 检查和格式化存储值类型
             if(val !== undefined) { 
                 switch(config.type) {
@@ -471,7 +471,7 @@ Item {
         const entries = []
         for(const key in group) {
             const origin = group[key]
-            if(!origin || typeof origin !== "object" || typeof origin.title !== "string") continue
+            if(!origin || origin.uiFixed || typeof origin !== "object" || typeof origin.title !== "string") continue
             const entry = {key: origin.fullKey, origin: origin}
             if(origin.type === "group") entry.items = defaultPanelLayout(origin)
             entries.push(entry)
@@ -1308,6 +1308,7 @@ Item {
         id: compBtns
 
         ConfigItemComp {
+            actionWidth: btnsRow.width
 
             Rectangle {
                 anchors.fill: btnsRow

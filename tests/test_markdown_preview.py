@@ -1,4 +1,4 @@
-"""在真实 Qt Quick WebEngine 验证离线富预览，不进行桌面捕获。"""
+"""在真实 Qt Quick WebView2 验证离线富预览，不进行桌面捕获。"""
 from __future__ import annotations
 
 import argparse
@@ -65,10 +65,6 @@ def main():
     else:
         qml_path = str(module_root / "qt_res/qml/Widgets/DocumentMarkdownPreview.qml")
         qml_url = QUrl.fromLocalFile(qml_path)
-    assert preview_module._static_root(data / "app.zip/py_src/document/markdown_preview.py") == data / "qt_res/preview"
-    assert preview_module._static_root(data / "py_src/document/markdown_preview.py") == data / "qt_res/preview"
-    for relative in preview_module.STATIC:
-        assert preview_module._read_static(relative), "实际布局缺少离线预览资源：" + relative
     view.setSource(qml_url)
     assert view.status() != QQuickView.Status.Error, view.errors()
     reader = view.rootObject()
@@ -80,7 +76,10 @@ def main():
             assert time.monotonic() < deadline, ("等待超时", reader.property("errorText"))
             app.processEvents()
             time.sleep(0.01)
-    wait(lambda: reader.property("ready"))
+    app.processEvents()
+    assert not reader.property("ready")
+    reader.setProperty("text", "预览")
+    wait(lambda: reader.property("painted"))
     browser = reader.property("browser")
     assert browser is not None
     engine.globalObject().setProperty("web", engine.newQObject(browser))
@@ -115,6 +114,8 @@ value = 42
 print(value)
 ```
 
+![公式配图](ASSET)
+
 <div><img src="ASSET"><p>图片说明与 $c_d$</p></div>
 
 非法公式 $\\unknowncommand{x}$ 后仍有文字。
@@ -138,28 +139,55 @@ print(value)
     assert dom["table"] == 1 and dom["highlighted"] > 0 and dom["gutter"] == "1\n2", dom
     assert dom["unsafe"] == 0 and dom["injected"] == 0, dom
     wait(lambda: js("Boolean(document.querySelector('img[src]')?.naturalWidth === 60)"))
-    assert len(dom["images"]) == 1 and dom["images"][0]["src"].startswith("umi-preview://reader/assets/"), dom
+    assert len(dom["images"]) == 2 and all(i["src"].startswith("data:image/png;base64,") for i in dom["images"]), dom
     assert "未获授权" in dom["notice"] and "安全保留文字" in dom["text"], dom
     assert reader.property("text") == source
-    assert engine.evaluate("web.controller.profile.offTheRecord").toBool()
-    assert engine.evaluate("web.controller.profile.httpCacheType === 2").toBool()
     assert js("typeof window.qt === 'undefined'")
+    js("document.querySelector('img[src]').scrollIntoView();true")
+    wait(lambda: js("!!document.querySelector('img[src]').overlay?.style.backgroundImage"))
+    reader.setProperty("obscured", True)
+    app.processEvents()
+    assert not browser.isVisible()
+    reader.setProperty("obscured", False)
+    app.processEvents()
+    assert browser.isVisible()
     rejected = False
     try: _plain_file(private, work / "temp_doc")
     except ValueError: rejected = True
     assert rejected
-    checks = ["真实 WebEngine 渲染标题、HTML 图片、表格、代码高亮／行号、行内与块级公式，非法公式局部报错",
+    checks = ["真实 WebView2 渲染标题、HTML 图片、表格、代码高亮／行号、行内与块级公式，非法公式局部报错",
               "识别脚本、事件、iframe、javascript 链接和外部／未授权图片被阻止，原始 Markdown 未改变",
-              "匿名 profile 无磁盘 HTTP 缓存，不关闭沙箱，不对页面暴露 Python bridge"]
-    # 实际按钮驱动 WebEngine 缩放，而非临时修改 DOM 样式。
+              "不关闭沙箱，不对页面暴露 Python bridge"]
+    # 实际按钮驱动 WebView2 缩放，而非临时修改 DOM 样式。
     for name, expected in (("markdownZoomIn", 1.1), ("markdownZoomReset", 1.0)):
         control = reader.findChild(QObject, name)
         assert control is not None
         engine.globalObject().setProperty("zoomControl", engine.newQObject(control))
         clicked = engine.evaluate("zoomControl.clicked()")
         assert not clicked.isError(), clicked.toString()
-        wait(lambda: abs(browser.property("zoomFactor") - expected) < 0.001)
-    checks.append("实际放大／重置按钮驱动 WebEngine 缩放")
+        wait(lambda: abs(float(js("document.body.style.zoom")) - expected) < 0.001)
+    checks.append("实际放大／重置按钮驱动 WebView2 缩放")
+    regression = r"$ \underline{R1} $阻值最小，$ S_{1} $合闸。金额 $12 和 $20。\$x\$ 和 " + chr(96)+"$y$"+chr(96)
+    reader.setProperty("text", regression)
+    wait(lambda: js("document.body.innerText.includes('合闸')"))
+    assert js("[...document.querySelectorAll('annotation')].map(n => n.textContent)") == [r"\underline{R1}", "S_{1}"]
+    assert js("document.body.innerText.includes('金额 $12 和 $20。$x$ 和 $y$')")
+    assert reader.property("text") == regression
+    checks.append("带空格的连续公式与正文、金额、转义美元符号和行内代码保持区分")
+    other = asset_root / "p2" / asset.name
+    other.parent.mkdir()
+    Image.new("RGB", (30,20), "blue").save(other)
+    reader.setProperty("resources",[{"source":"same.jpg","path":str(path),"uri":path.as_uri()} for path in (asset,other)])
+    reader.setProperty("text",f"![a]({asset.as_uri()}) ![b]({other.as_uri()}) ![ambiguous](same.jpg)")
+    wait(lambda: js("document.querySelectorAll('img').length===3 && document.querySelectorAll('img')[1].naturalWidth===30"))
+    assert js("[...document.querySelectorAll('img')].map(i=>i.naturalWidth)")==[60,30,0]
+    assert js("document.querySelector('#notice').textContent.includes('无法唯一关联')")
+    other.unlink()
+    reader.setProperty("text",f"![deleted]({other.as_uri()})")
+    wait(lambda: js("!!document.querySelector('img[alt=deleted]') || document.body.innerText.includes('deleted')"))
+    assert js("!document.querySelector('img[src]') && document.querySelector('#notice').textContent.includes('缺失')")
+    reader.setProperty("resources",[])
+    checks.append("跨页同名图片按各自 URI 渲染，歧义和缺失资源阻止显示并提示")
     # 主题更新不替换文档，也不改原始内容。
     engine.evaluate('reader.presentation=Object.assign({},reader.presentation,{dark:true,background:"#171a1f",foreground:"#eeeeee"})')
     wait(lambda: js("document.documentElement.dataset.dark === 'true'"))
@@ -170,6 +198,16 @@ print(value)
     reader.setProperty("text", long_source)
     wait(lambda: js("Boolean(window.umiPreview?.rendered && document.querySelector('#document')?.textContent.trim().endsWith('长文尾部'))"), 90)
     assert reader.property("text") == long_source
+    # Insert a paragraph above the current one while the viewport changes.
+    paragraphs = "\n\n".join(f"段落 {i}。" + "正文。" * 20 for i in range(80))
+    reader.setProperty("text", paragraphs)
+    wait(lambda: js("document.body.innerText.includes('段落 79')"))
+    js("document.querySelectorAll('p')[40].scrollIntoView(); true")
+    wait(lambda: js("scrollY>0"))
+    view.resize(550,620)
+    reader.setProperty("text", "# 新标题\n\n" + paragraphs + "\n\n新增内容")
+    wait(lambda: js("document.body.innerText.includes('新增内容')"))
+    assert js("Math.abs(document.querySelectorAll('p')[40].getBoundingClientRect().top)<40")
     js("window.scrollTo(0,document.body.scrollHeight); true")
     engine.evaluate("reader.resetScroll()")
     wait(lambda: js("window.scrollY === 0"))

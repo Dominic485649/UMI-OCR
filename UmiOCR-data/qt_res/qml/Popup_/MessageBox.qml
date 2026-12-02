@@ -2,7 +2,7 @@
 // =============== 带确认的消息盒子 ===============
 // ==============================================
 
-import QtQuick 2.15
+import QtQuick
 import QtQuick.Controls 2.15
 import Qt5Compat.GraphicalEffects // 阴影
 
@@ -16,6 +16,8 @@ Rectangle {
     // 常规参数
     property string title: "" // 标题
     property string msg: "" // 内容
+    property var choices: null
+    property var selectedKeys: choices ? Array.from(choices).filter(row => row.checked).map(row => row.key) : []
     property var onClosed: undefined // 关闭函数，外部传入
     property string type: "" // 可选：""默认， "warning"警告， "error"错误
     // 定制参数
@@ -50,12 +52,26 @@ Rectangle {
     // ===========================================================
 
     width: size_.line * 25
-    height: childrenRect.height
-    color: theme.bgColor
+    height: content.implicitHeight
+    color: "transparent"
     radius: size_.panelRadius
+
+    // Keep text out of the offscreen shadow and rounded-corner layers.
+    Rectangle {
+        anchors.fill: parent
+        radius: parent.radius
+        color: theme.bgColor
+        layer.enabled: shadowWidth>0
+        layer.effect: DropShadow {
+            transparentBorder: true
+            color: theme.coverColor4
+            samples: shadowWidth
+        }
+    }
 
     // 列布局
     Column {
+        id: content
         anchors.left: parent.left
         anchors.right: parent.right
         spacing: size_.spacing
@@ -83,6 +99,7 @@ Rectangle {
         // 标题
         Text_ {
             id: textTitle
+            renderType: Text.NativeRendering
             anchors.horizontalCenter: parent.horizontalCenter
             font.pixelSize: size_.largeText
             visible: title!==""
@@ -91,6 +108,8 @@ Rectangle {
         // 内容
         Text_ {
             id: textMsg
+            renderType: Text.NativeRendering
+            textFormat: choices === null ? Text.AutoText : Text.PlainText
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.margins: size_.line
@@ -98,6 +117,28 @@ Rectangle {
             horizontalAlignment: Text.AlignHCenter // 水平居中
             visible: msg!==""
             text: msg
+        }
+        Repeater {
+            model: msgRoot.choices || []
+            CheckBox {
+                id: choice
+                objectName: "updateChoice_" + modelData.key
+                width: parent.width - 2 * size_.line
+                anchors.horizontalCenter: parent.horizontalCenter
+                checked: msgRoot.selectedKeys.includes(modelData.key)
+                text: modelData.label
+                indicator: CheckBox_ { checked: choice.checked; anchors.verticalCenter: parent.verticalCenter }
+                contentItem: Text_ {
+                    text: choice.text
+                    leftPadding: size_.line * 2 + size_.spacing
+                    wrapMode: Text.Wrap
+                    textFormat: Text.PlainText
+                    renderType: Text.NativeRendering
+                }
+                onToggled: msgRoot.selectedKeys = checked
+                    ? msgRoot.selectedKeys.concat(modelData.key)
+                    : msgRoot.selectedKeys.filter(k => k !== modelData.key)
+            }
         }
         // 下层小按钮
         Item {
@@ -141,7 +182,13 @@ Rectangle {
             anchors.left: parent.left
             anchors.right: parent.right
             height: size_.line*2+size_.spacing*2
-            color: theme.coverColor1
+            color: "transparent"
+            Rectangle {
+                anchors.fill: parent
+                color: theme.coverColor1
+                bottomLeftRadius: msgRoot.radius
+                bottomRightRadius: msgRoot.radius
+            }
         
             Row {
                 anchors.top: parent.top
@@ -169,6 +216,10 @@ Rectangle {
                     model: btnsList
                     Button_ {
                         property var info: btnsList[index]
+                        objectName: "messageButton_" + index
+                        enabled: info.value !== true || !choices || !choices.length || selectedKeys.length > 0
+                        opacity: enabled ? 1 : 0.45
+                        Component.onCompleted: contentItem.renderType = Text.NativeRendering
                         anchors.top: parent.top
                         anchors.bottom: parent.bottom
                         width: parent.childrenWidth
@@ -183,22 +234,5 @@ Rectangle {
                 }
             }
         }
-        // 内圆角裁切
-        layer.enabled: true
-        layer.effect: OpacityMask {
-            maskSource: Rectangle {
-                width: msgRoot.width
-                height: msgRoot.height
-                radius: msgRoot.radius
-            }
-        }
-    }
-
-    // 边缘阴影
-    layer.enabled: shadowWidth>0
-    layer.effect: DropShadow {
-        transparentBorder: true
-        color: theme.coverColor4
-        samples: shadowWidth
     }
 }

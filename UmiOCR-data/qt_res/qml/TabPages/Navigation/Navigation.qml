@@ -12,6 +12,14 @@ import "../../Widgets"
 
 TabPage {
     id: naviPage
+    component HomeButton: Button_ {
+        activeFocusOnTab: true
+        onActiveFocusChanged: if(activeFocus) naviPage.revealItem(this)
+        bgColor_: theme.coverColor1
+        borderWidth: visualFocus ? 2 : 1
+        borderColor: visualFocus ? theme.specialTextColor : theme.coverColor3
+        Accessible.name: text_
+    }
     ListModel { id: pageModel }
 
     // 保留独立链接文本与安装版本；入口焦点和悬停均不替换它们。
@@ -22,6 +30,15 @@ TabPage {
     readonly property bool hasOcrPlugin: qmlapp.globalConfigs.pluginStates.some(
         info => info.state === "ready" && (info.capabilities || []).indexOf("ocr") >= 0)
 
+    readonly property var updater: typeof UmiUpdates === "undefined" ? null : UmiUpdates
+    readonly property var localVersions: updater ? updater.local() : ({})
+    readonly property bool hasUpdates: !!updater && packages.some(
+        item => localVersions[item.key] && updater.available[item.key])
+    readonly property var packages: [
+        {key: "host", name: "Umi-OCR", id: ""},
+        {key: "ppocr", name: "PP-OCR", id: "win32_PaddleOCRv6_WinML"},
+        {key: "paddlevl", name: "PaddleOCR-VL", id: "win32_PaddleOCRVL_1_6"}
+    ]
     function versionLines() {
         const lines = ["Umi-OCR  " + UmiAbout.version.string]
         for(const info of qmlapp.globalConfigs.pluginStates) {
@@ -50,7 +67,7 @@ TabPage {
     }
     function openTask(infoIndex) {
         const index = qmlapp.tab.getTabPageIndex(naviPage)
-        if(index >= 0) qmlapp.tab.changeTabPage(index, infoIndex)
+        if(index >= 0) return qmlapp.tab.changeTabPage(index, infoIndex)
     }
     // 键盘到达视口外入口时滚动呈现焦点，不把可聚焦误当成可见。
     function revealItem(item) {
@@ -63,7 +80,7 @@ TabPage {
         view.contentY = Math.max(0, Math.min(y, Math.max(0, view.contentHeight - view.height)))
     }
     function openSettings(groupKey) {
-        const page = qmlapp.tab.openTabPageByKey("GlobalConfigsPage")
+        const page = openTask(qmlapp.tab.infoList.findIndex(item => item.key === "GlobalConfigsPage"))
         if(page && groupKey) page.focusGroup(groupKey)
     }
     Connections {
@@ -94,12 +111,6 @@ TabPage {
                     font.bold: true
                     wrapMode: Text.Wrap
                 }
-                Text_ {
-                    width: parent.width
-                    text: qsTr("请选择功能页")
-                    color: theme.subTextColor
-                    wrapMode: Text.Wrap
-                }
             }
 
             GridLayout {
@@ -110,14 +121,18 @@ TabPage {
                 rowSpacing: size_.spacing * 2
 
                 // 标题跨列，下方两区从同一行上沿开始；窄窗仍按功能区、版本卡片排列。
-                Text_ {
-                    objectName: "navigationTaskHeading"
+                RowLayout {
                     Layout.columnSpan: workspaceLayout.columns
                     Layout.fillWidth: true
-                    Layout.minimumWidth: 0
-                    text: qsTr("功能页")
-                    font.bold: true
-                    wrapMode: Text.Wrap
+                    spacing: size_.spacing
+                    Text_ {
+                        objectName: "navigationTaskHeading"
+                        Layout.fillWidth: true
+                        text: qsTr("功能页")
+                        font.bold: true
+                    }
+                    HomeButton { objectName: "navigationSettings"; text_: qsTranslate("PagesManager", "全局设置"); onClicked: naviPage.openSettings("") }
+                    HomeButton { objectName: "navigationAbout"; text_: qsTranslate("PagesManager", "关于"); onClicked: naviPage.openTask(qmlapp.tab.infoList.findIndex(item => item.key === "About")) }
                 }
 
                 GridLayout {
@@ -163,73 +178,121 @@ TabPage {
                         anchors.top: parent.top
                         anchors.margins: size_.spacing * 2
                         spacing: size_.spacing
-                        Text_ {
+                        RowLayout {
                             width: parent.width
-                            text: qsTr("当前版本")
-                            font.bold: true
-                            wrapMode: Text.Wrap
+                            Text_ { Layout.fillWidth: true; text: qsTr("当前版本"); font.bold: true }
+                            HomeButton {
+                                objectName: "navigationCheck"
+                                Layout.alignment: Qt.AlignRight
+                                text_: hasUpdates ? qsTr("点击更新") : qsTr("检查更新")
+                                Accessible.name: qsTr("全部组件") + " " + text_
+                                enabled: !!updater && !updater.busy
+                                onClicked: hasUpdates ? updater.installAvailable() : updater.check(true)
+                            }
                         }
-                        Column {
-                            id: versionBlock
-                            width: parent.width
-                            spacing: size_.smallSpacing
-                            Repeater {
-                                model: installedVersions
-                                Text_ {
-                                    width: versionBlock.width
-                                    text: modelData
-                                    color: theme.subTextColor
-                                    wrapMode: Text.Wrap
-                                    textFormat: Text.PlainText
+                        Repeater {
+                            model: packages
+                            RowLayout {
+                                id: packageRow
+                                width: environmentColumn.width
+                                readonly property var info: qmlapp.globalConfigs.pluginStates.find(i => i.id === modelData.id)
+                                readonly property string current: localVersions[modelData.key] ||
+                                    (modelData.key === "host" ? UmiAbout.version.string : info && info.version || "")
+                                readonly property string nextVersion: updater && updater.available[modelData.key] || ""
+                                Flow {
+                                    Layout.fillWidth: true
+                                    Layout.minimumWidth: 0
+                                    Layout.preferredWidth: 1
+                                    spacing: size_.smallSpacing
+                                    Text_ {
+                                        width: Math.min(implicitWidth, parent.width)
+                                        text: modelData.name
+                                        elide: Text.ElideRight
+                                    }
+                                    Text_ {
+                                        id: versionLabel
+                                        text: packageRow.current || qsTr("未安装")
+                                        textFormat: Text.PlainText
+                                        rightPadding: dot.visible ? dot.width + 2 : 0
+                                        Rectangle {
+                                            id: dot
+                                            objectName: "navigationDot_" + modelData.key
+                                            visible: !!packageRow.current && !!packageRow.nextVersion
+                                            width: Math.max(6, Math.round(size_.text * 0.35))
+                                            height: width
+                                            radius: width / 2
+                                            color: "#f23d50"
+                                            anchors.top: parent.top
+                                            anchors.right: parent.right
+                                        }
+                                    }
+                                    Text_ {
+                                        visible: !!info && info.state !== "ready"
+                                        text: visible ? qmlapp.globalConfigs.pluginStateText(info.state) : ""
+                                        color: theme.subTextColor
+                                    }
+                                }
+                                HomeButton {
+                                    objectName: "navigationUpdate_" + modelData.key
+                                    Layout.alignment: Qt.AlignRight
+                                    text_: !packageRow.current ? qsTr("下载安装") : packageRow.nextVersion ? qsTr("点击更新") : qsTr("检查更新")
+                                    Accessible.name: modelData.name + " " + text_ + " " + packageRow.nextVersion
+                                    enabled: !!updater && !updater.busy
+                                    onClicked: updater.component(modelData.key)
                                 }
                             }
                         }
-                        Text_ {
-                            objectName: "navigationSetupHint"
+                        RowLayout {
                             width: parent.width
-                            text: naviPage.hasOcrPlugin
-                                ? qsTr("请在 OCR 功能页选择识别模型；全局设置用于配置模型与设备。")
-                                : qsTr("请先安装 OCR 插件，再到全局设置启用。")
-                            color: theme.subTextColor
-                            wrapMode: Text.Wrap
+                            visible: !!localVersions.gpu
+                            enabled: !!updater && !updater.busy
+                            Text_ {
+                                Layout.fillWidth: true
+                                Layout.minimumWidth: 0
+                                text: qsTr("VL 运行库")
+                                wrapMode: Text.Wrap
+                            }
+                            HomeButton { objectName: "navigationGpu"; text_: localVersions.gpu === "present" ? qsTr("校验修复") : qsTr("下载"); onClicked: updater.runtime(false) }
+                            HomeButton { objectName: "navigationGpuOffline"; text_: qsTr("导入"); onClicked: updater.runtime(true) }
                         }
-                        Button_ {
-                            objectName: "navigationPluginSettings"
+                        Repeater {
+                            model: qmlapp.globalConfigs.pluginStates
+                            Text_ {
+                                width: environmentColumn.width
+                                visible: !packages.some(item => item.id === modelData.id)
+                                text: installedVersions[index+1] || ""
+                                textFormat: Text.PlainText
+                                wrapMode: Text.Wrap
+                                color: theme.subTextColor
+                            }
+                        }
+                        Text_ {
                             width: parent.width
-                            text_: qsTranslate("GlobalConfigs", "插件管理")
-                            activeFocusOnTab: true
-                            onActiveFocusChanged: if(activeFocus) naviPage.revealItem(this)
-                            borderWidth: visualFocus ? 2 : 0
-                            borderColor: theme.specialTextColor
-                            Accessible.name: text_
-                            onClicked: naviPage.openSettings("plugins")
+                            visible: !!text
+                            text: updater ? updater.caption : ""
+                            textFormat: Text.PlainText
+                            wrapMode: Text.Wrap
+                            color: theme.subTextColor
+                        }
+                        Flow {
+                            width: parent.width
+                            spacing: size_.spacing
+                            HomeButton {
+                                objectName: "navigationImport"
+                                text_: qsTr("离线安装")
+                                enabled: !!updater && !updater.busy
+                                onClicked: updater.importPackage()
+                            }
+                            HomeButton {
+                                objectName: "navigationPluginSettings"
+                                text_: qsTranslate("GlobalConfigs", "插件管理")
+                                onClicked: naviPage.openSettings("plugins")
+                            }
                         }
                     }
                 }
             }
 
-            Flow {
-                width: parent.width
-                spacing: size_.spacing
-                Button_ {
-                    text_: qsTranslate("PagesManager", "全局设置")
-                    activeFocusOnTab: true
-                    onActiveFocusChanged: if(activeFocus) naviPage.revealItem(this)
-                    borderWidth: visualFocus ? 2 : 0
-                    borderColor: theme.specialTextColor
-                    Accessible.name: text_
-                    onClicked: naviPage.openSettings("")
-                }
-                Button_ {
-                    text_: qsTranslate("PagesManager", "关于")
-                    activeFocusOnTab: true
-                    onActiveFocusChanged: if(activeFocus) naviPage.revealItem(this)
-                    borderWidth: visualFocus ? 2 : 0
-                    borderColor: theme.specialTextColor
-                    Accessible.name: text_
-                    onClicked: qmlapp.tab.openTabPageByKey("About")
-                }
-            }
             MarkdownView {
                 id: introView
                 width: parent.width

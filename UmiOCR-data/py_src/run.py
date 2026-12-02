@@ -45,7 +45,7 @@ import site
 
 
 # 启动主qml。工作路径必须为 UmiOCR-data
-def runQml(engineAddImportPath, quitAfterMs=0, startupTrace=None):
+def runQml(engineAddImportPath, quitAfterMs=0, startupTrace=None, settingsPath="./.settings"):
     # ==================== 0. 导入包 ====================
     from PySide6.QtCore import Qt, QTimer, qInstallMessageHandler
     from PySide6.QtQml import QQmlApplicationEngine, qmlRegisterType
@@ -70,7 +70,7 @@ def runQml(engineAddImportPath, quitAfterMs=0, startupTrace=None):
     # 初始化渲染器
     app_opengl.initOpengl()
 
-    # 自定义资源 scheme 与 WebEngineQuick 必须先于 QApplication 初始化。
+    # QtWebView 后端选择 必须先于 QApplication 初始化。
     from .document.markdown_preview import initialize_preview, MarkdownPreviewConnector
     initialize_preview()
 
@@ -143,17 +143,23 @@ def runQml(engineAddImportPath, quitAfterMs=0, startupTrace=None):
     engine.quit.connect(qtApp.quit)
     if engineAddImportPath:
         engine.addImportPath(engineAddImportPath)  # 相对路径重新导入包
+    from .image_controller.resample import TileProvider
+    engine.addImageProvider("spline",TileProvider(PixmapProvider))
+    engine.rootContext().setContextProperty("UmiTiles",True)
     engine.addImageProvider("pixmapprovider", PixmapProvider)  # 注册图片提供器
     rootContext = engine.rootContext()  # 注册常量
     # 基本信息只提交一次。后台诊断只更新 Python 原字典及专用通知对象，
     # 不重设全局上下文，避免触发配置默认值/任务页面的全局绑定重算。
     qmlAbout = {**UmiAbout, "app": dict(UmiAbout["app"])}
+    from .utils.updates import Updates
+    updates = Updates(qtApp)
+    rootContext.setContextProperty("UmiUpdates", updates)
     rootContext.setContextProperty("UmiAbout", qmlAbout)
     from .utils.system_info import SystemInfo
     systemInfo = SystemInfo(qtApp, UmiAbout["app"], collectSystemInfo, startupTrace)
     rootContext.setContextProperty("UmiSystemInfo", systemInfo)
     windows = sys.platform == "win32"
-    portableSettings = PortableSettings("./.settings", qtApp, ui_unlock=windows)
+    portableSettings = PortableSettings(settingsPath, qtApp, ui_unlock=windows)
     unlockState = get_ui_unlock_state(settings_unlocked=portableSettings.ui_unlock_active)
     rootContext.setContextProperty("UmiSettings", portableSettings)
     rootContext.setContextProperty("UmiUiUnlock", {
@@ -178,6 +184,8 @@ def runQml(engineAddImportPath, quitAfterMs=0, startupTrace=None):
     if startupObserver is not None:
         startupTrace.mark("qml-load-returned")
         startupObserver.loaded(engine.rootObjects()[0])
+    if not quitAfterMs and startupTrace is None:
+        QTimer.singleShot(1800, lambda: updates.check(False))
     systemInfo.start()  # 无论 trace/关于页是否启用，都只启动一次非阻塞诊断。
 
     def shutdownBackends():

@@ -353,7 +353,12 @@ TabPage {
                     {key: "state", title: qsTr("状态"), btn: true, onClicked: onClickDoc},
                     {key: "pages", title: qsTr("页数"), btn: true, onClicked: onClickDoc}
                 ]
-                openBtnText: qsTr("打开文档")
+                openBtnText: qsTr("打开")
+                pasteHandler: function() {
+                    const r = qmlapp.imageManager.pasteDocuments(true)
+                    if(r.error) tabPage.reportError(r.error)
+                    else if(r.paths) tabPage.addDocs(r.paths)
+                }
                 defaultTips: qsTr("拖入文档或文件夹")
                 fileDialogTitle: qsTr("请选择文档")
                 fileDialogNameFilters: [qsTr("文档") + " (*.pdf *.xps *.epub *.mobi *.fb2 *.cbz)"]

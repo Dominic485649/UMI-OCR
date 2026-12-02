@@ -30,7 +30,7 @@ def verify_native(app, engine, page, evaluate, context, theme_values):
     from PySide6.QtQuick import QQuickWindow
 
     window = QQuickWindow()
-    window.resize(1280, 780)
+    window.resize(int(os.environ.get("UMI_TEST_WIDTH", "1280")), 780)
     window.show()
     window.requestActivate()
 
@@ -80,6 +80,26 @@ def verify_native(app, engine, page, evaluate, context, theme_values):
         scope = named('structuredResultScope')
         preview, reader = named('structuredPagePreview'), named('structuredRenderedPreview')
         title = named('structuredTaskStatus')
+        import PySide6
+        PySide6.__path__.append(str(ROOT/'build/staging/321/wheels/PySide6'))
+        from PySide6.QtTest import QTest
+        left,right = named("structuredPreviewPanel"),named("structuredResultPanel")
+        gap = (left.mapToScene(QPointF(left.width(),0)).x() + right.mapToScene(QPointF(0,0)).x()) / 2
+        QTest.mouseMove(window, QPoint(round(gap),100))
+        app.processEvents()
+        assert window.cursor().shape() == Qt.SizeHorCursor, (gap,window.cursor().shape())
+        actions = [named("structured"+k) for k in ("Open","Paste","Clear")]
+        bar=actions[0].parentItem()
+        header=bar.parentItem().parentItem()
+        engine.globalObject().setProperty("testHeader",engine.newQObject(header))
+        original = header.width()
+        room = bar.property("room")
+        for count, threshold in [(3,"third"),(2,"second"),(1,"first"),(0,None),(1,"first"),(2,"second"),(3,"third")]:
+            target=original-room+(bar.property(threshold) if threshold else 0)+1
+            evaluate("testHeader.anchors.rightMargin=testHeader.anchors.leftMargin+"+str(original-target))
+            QTest.qWait(24)
+            assert [bool(b.property("text_")) for b in actions] == [i<count for i in range(3)], (count,header.width(),target,bar.property("room"),[b.property("text_") for b in actions])
+        evaluate("testHeader.anchors.rightMargin=testHeader.anchors.leftMargin")
         engine.globalObject().setProperty('testScope', engine.newQObject(scope))
         normalized = QImage(190, 130, QImage.Format.Format_RGB32)
         normalized.fill(QColor('#dabba0'))
@@ -106,13 +126,15 @@ def verify_native(app, engine, page, evaluate, context, theme_values):
                 chain.append([node.metaObject().className(), node.objectName(), node.isVisible(), node.width(), node.height()])
                 node = node.parentItem()
             raise AssertionError((page.property('mainTab'), page.property('resultTab'), reader.property('errorText'), chain)) from exc
+        window.requestActivate()
+        until(window.isActive)
         for number in numbers:
             assert number.property('activeFocus') is False
             wheel(number, wheel_down, 1)
             number.forceActiveFocus(Qt.TabFocusReason)
             wheel(number, wheel_down, 1)
             click(number)
-            assert number.property('activeFocus') and number.property('wheelFocused')
+            assert number.property('activeFocus') and number.property('wheelFocused'), (number.objectName(), scene(number),number.property('activeFocus'),number.property('wheelFocused'),window.isActive())
             assert number.property('borderColor') == theme_values['specialTextColor']
             assert number.property('background').property('radius') > 0
             wheel(number, wheel_down, 2)
@@ -134,9 +156,16 @@ def verify_native(app, engine, page, evaluate, context, theme_values):
 
         evaluate('testedPreview.setSource(' + json.dumps(url) + ')')
         until(lambda: preview.property('imageSW') == 190)
-        scale = preview.property('scale')
+        until(lambda: named("splineTile").isVisible())
+        evaluate('testedPreview.scale = 2')
+        def anchor():
+            return evaluate('testedPreview.imagePointAt(testedPreview.width/2,testedPreview.height/2)').toVariant()
+        before = anchor()
         wheel(preview, wheel_up, 1)
-        assert preview.property('scale') > scale, '普通图片滚轮失去缩放'
+        until(lambda: abs(preview.property('scale') - 2.2) < .001)
+        assert all(abs(x-y) < 1 for x,y in zip(anchor(),before))
+        evaluate('testedPreview.imageScaleAddSub(1,8)')
+        assert preview.property('scale') == 4
         wheel(named('structuredRunCancel'), wheel_down, 2, Qt.ControlModifier)
         wheel(preview, wheel_down, 3, Qt.ControlModifier)
         evaluate('testedPreview.setSource(' + json.dumps(url) + ')')
@@ -144,6 +173,7 @@ def verify_native(app, engine, page, evaluate, context, theme_values):
         scale = preview.property('scale')
         wheel(preview, wheel_down, 3, Qt.ControlModifier)
         assert preview.property('scale') == scale, '末页 Ctrl 滚轮仍触发原图缩放'
+        until(lambda: reader.property("painted"))
         browser = reader.property('browser')
         zoom = reader.property('previewZoom')
         wheel(browser, wheel_down, 3, Qt.ControlModifier)
@@ -178,7 +208,7 @@ def verify_native(app, engine, page, evaluate, context, theme_values):
         wheel(numbers[1], wheel_down, 3)
         assert scope.property('background').property('color') == dark['bgColor']
     finally:
-        # 先卸载 WebEngine，再关闭测试自有窗口。
+        # 先卸载 WebView2，再关闭测试自有窗口。
         page.setParentItem(None)
         window.close()
         window.deleteLater()
@@ -188,7 +218,7 @@ def verify_native(app, engine, page, evaluate, context, theme_values):
 
 def run(runtime, plugin, output, *, native=False):
     helper = load("document_page_source_helpers", ROOT / "tests/test_ignore_area_qml.py")
-    handles = helper.configure_source_runtime(runtime, ROOT / "UmiOCR-data")
+    handles = helper.configure_source_runtime(runtime, runtime)
     from shared_runtime_bootstrap import dll_paths, host_groups
 
     groups = host_groups(runtime, [p for p in (runtime / "app.zip", runtime / "dependencies.zip") if p.is_file()])
@@ -208,13 +238,16 @@ def run(runtime, plugin, output, *, native=False):
     QQuickStyle.setStyle("Basic")
     app = QGuiApplication(["document-page-contracts"])
     engine = QQmlEngine()
+    from py_src.image_controller.resample import TileProvider
+    engine.addImageProvider("spline",TileProvider(None))
+    engine.rootContext().setContextProperty("UmiTiles", True)
     engine.addImportPath(str(runtime / "site-packages/PySide6/qml"))
     messages, roots, components, checks = [], [], [], []
     old_handler = qInstallMessageHandler(lambda kind, _context, text: messages.append((kind, text)))
 
     def checkpoint():
         app.processEvents()
-        assert not app.allWindows(), "定向逻辑回归不能创建窗口"
+        assert not any(w.isVisible() or not native for w in app.allWindows()), "定向逻辑回归不能创建窗口"
         errors = [text for kind, text in messages
                   if kind in (QtMsgType.QtWarningMsg, QtMsgType.QtCriticalMsg, QtMsgType.QtFatalMsg)
                   and not (native and kind == QtMsgType.QtWarningMsg
@@ -282,8 +315,8 @@ def run(runtime, plugin, output, *, native=False):
         def focusGroup(self, key): self.group_key = key
 
     class Paste(QObject):
-        @Slot(result="QVariant")
-        def getPaste(self): return {"imgID": "controlled-clipboard"}
+        @Slot(bool, result="QVariant")
+        def pasteDocuments(self,batch): return {"imgID": "controlled-clipboard"}
 
     class Preview(QObject):
         previewInfo = Signal("QVariant")
@@ -328,7 +361,7 @@ def run(runtime, plugin, output, *, native=False):
     }.items()}, "fontFamily": "Microsoft YaHei", "dataFontFamily": "Microsoft YaHei"}
     context.setContextProperty("theme", theme_values)
     context.setContextProperty("baseTheme", theme_values)
-    qml = ROOT / "UmiOCR-data/qt_res/qml"
+    qml = runtime / "qt_res/qml"
 
     def create(component, properties=None):
         components.append(component)
@@ -381,7 +414,7 @@ def run(runtime, plugin, output, *, native=False):
         component = QQmlComponent(engine)
         source = plugin / "StructuredDocument.qml"
         # 内容来自插件源码；虚拟基址只令相对 imports 指向宿主源码，不冒称包内运行。
-        component.setData(source.read_bytes(), QUrl.fromLocalFile(str(ROOT / "UmiOCR-data/plugins" / plugin.name / "StructuredDocument.qml")))
+        component.setData(source.read_bytes(), QUrl.fromLocalFile(str(runtime / "plugins" / plugin.name / "StructuredDocument.qml")))
         page = create(component, {"connector": connector, "ctrlKey": "test-page", "width": 1280, "height": 800})
         engine.globalObject().setProperty("page", engine.newQObject(page))
         status = page.findChild(QObject, "structuredTaskStatus")
@@ -495,17 +528,17 @@ def run(runtime, plugin, output, *, native=False):
         assert [region.property(key) for key in ("x", "y", "width", "height")] == [75, 60, 300, 120]
         checks.append("真实版面委托按推理页到预览像素转换，视图缩放不重复计算，异步尺寸变化重映射")
 
-        cases = helper.test_preview_connector_races(app, ROOT / "UmiOCR-data")
+        cases = helper.test_preview_connector_races(app, runtime)
         checkpoint()
         checks.append("真实SimpleMission/CallFunc元信息与图片竞争回归通过，页数可早于渲染交付")
         if native:
             verify_native(app, engine, page, evaluate, context, theme_values)
             checkpoint()
-            checks.extend(['原生鼠标/键盘及 Ctrl 滚轮覆盖两栏、原图、WebEngine 和结果子页，无重复翻页或误缩放',
+            checks.extend(['原生鼠标/键盘及 Ctrl 滚轮覆盖两栏、原图、WebView2 和结果子页，无重复翻页或误缩放',
                            '浅/深主题边框、结果下拉键盘选择、独立 Markdown 缩放'])
         report = {"status": "PASS", "checks": checks, "preview_race_cases": cases, "qwindow_count": int(native),
             "settings": "memory-only", "model_inference": "NOT_RUN", "source_sha256": {
-                str(path): hashlib.sha256(path.read_bytes()).hexdigest() for path in (source, ROOT / "UmiOCR-data/py_src/mission/doc_preview_connector.py", Path(__file__))}}
+                str(path): hashlib.sha256(path.read_bytes()).hexdigest() for path in (source, runtime / "py_src/mission/doc_preview_connector.py", Path(__file__))}}
         with output.open("x", encoding="utf-8") as stream:
             json.dump(report, stream, ensure_ascii=False, indent=2)
             stream.write("\n")

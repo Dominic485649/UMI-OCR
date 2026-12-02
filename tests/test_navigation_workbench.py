@@ -62,6 +62,15 @@ Item {
     property alias tab: tabs
     property alias globalConfigs: shared
     property var operations: []
+    property bool busy: false
+    property string caption: ""
+    property var available: ({paddlevl: "3.2.2"})
+    function local() { return {paddlevl:"3.2.1",gpu:"missing"} }
+    function component(key) { operations.push(key) }
+    function check(manual) { operations.push(manual) }
+    function installAvailable() { operations.push("all") }
+    function runtime(offline) { operations.push(offline) }
+    function importPackage() { operations.push("offline") }
     Item {
         id: shared
         property var pluginStates: []
@@ -72,7 +81,7 @@ Item {
         property var infoList: registry.infoList.concat(fixture.showDocumentCard
             ? [{key: "StructuredDocument", title: "文档解析", intro: "还原版面、表格和公式并导出 Markdown。"}] : [])
         function getTabPageIndex(page) { return 0 }
-        function changeTabPage(index, infoIndex) { fixture.operations.push(["task", index, infoIndex]) }
+        function changeTabPage(index, infoIndex) { fixture.operations.push(["task", index, infoIndex]); return settingsTarget }
         function openTabPageByKey(key) { fixture.operations.push(["open", key]); return settingsTarget }
     }
     Item {
@@ -84,6 +93,7 @@ Item {
     fixture = fixture_component.create()
     assert fixture is not None, fixture_component.errorString()
     context.setContextProperty("qmlapp", fixture)
+    context.setContextProperty("UmiUpdates", fixture)
     component = QQmlComponent(engine, QUrl.fromLocalFile(str(qml / "TabPages/Navigation/Navigation.qml")))
     navigation = component.create()
     assert navigation is not None, component.errorString()
@@ -144,6 +154,31 @@ Item {
         assert not any(item.objectName() == "navigationModelSettings" for item in items)
         plugin_button = next(item for item in descendants(card) if item.objectName() == "navigationPluginSettings")
         assert plugin_button.isVisible() and plugin_button.property("activeFocusOnTab")
+        actions = {item.objectName(): item for item in descendants(card)}
+        assert "navigationSetupHint" not in actions
+        assert actions["navigationUpdate_ppocr"].property("text_") == "下载安装"
+        assert actions["navigationUpdate_host"].property("text_") == "检查更新"
+        assert actions["navigationUpdate_paddlevl"].property("text_") == "点击更新"
+        assert actions["navigationDot_paddlevl"].isVisible() and not actions["navigationDot_ppocr"].isVisible()
+        right_edges=[actions[k].mapToItem(card,QPointF()).x()+actions[k].width()
+                     for k in ("navigationCheck","navigationUpdate_host","navigationUpdate_ppocr","navigationUpdate_paddlevl")]
+        assert max(right_edges)-min(right_edges)<=1, right_edges
+        js("qmlapp.operations=[]")
+        for name in ("Check", "Update_host", "Update_ppocr", "Update_paddlevl", "Gpu", "GpuOffline", "Import"):
+            button = actions["navigation"+name]
+            assert button.isVisible() and button.isEnabled()
+            assert button.mapToItem(card, QPointF()).x() + button.width() <= card.width()+1
+            button.clicked.emit()
+        assert jjson("qmlapp.operations")==["all", "host", "ppocr", "paddlevl", False, True, "offline"]
+        js("qmlapp.available=({})")
+        assert not actions["navigationDot_paddlevl"].isVisible()
+        assert actions["navigationCheck"].property("text_")=="检查更新"
+        actions["navigationCheck"].clicked.emit()
+        assert jjson("qmlapp.operations")[-1] is True
+        js('qmlapp.available=({paddlevl:"3.2.2"})')
+        about_button = next(item for item in items if item.objectName()=="navigationAbout")
+        assert about_button.parentItem()==heading.parentItem()
+        assert abs(about_button.x()+about_button.width()-heading.parentItem().width())<=1
         boxes = []
         for item in tasks:
             assert item.property("description") and item.property("activeFocusOnTab"), item.objectName()
@@ -169,7 +204,7 @@ Item {
         assert operations == [["task", 0, index] for index in [1, 2, 3, 4] + ([7] if document else [])], operations
         js("qmlapp.operations=[]")
         plugin_button.clicked.emit()
-        assert jjson("qmlapp.operations") == [["open", "GlobalConfigsPage"], ["group", "plugins"]]
+        assert jjson("qmlapp.operations") == [["task", 0, 5], ["group", "plugins"]]
         assert js('summaryFor("# 标题\\n\\n第一段用途。\\n\\n支持格式：`png`")') == "第一段用途。"
         assert not app.allWindows()
         return {"width": width, "scale": scale, "tasks": boxes, "statesReactive": True,

@@ -21,6 +21,7 @@ Item {
     // 保存图片
     readonly property var saveImage: imageConnector ? imageConnector.saveImage : undefined
     // 获取剪贴板
+    readonly property var pasteDocuments: imageConnector ? imageConnector.pasteDocuments : undefined
     readonly property var getPaste: imageConnector ? imageConnector.getPaste : undefined
     // 解码 Qt 不原生支持的图片并返回缓存 ID
     readonly property var loadImage: imageConnector ? imageConnector.loadImage : undefined

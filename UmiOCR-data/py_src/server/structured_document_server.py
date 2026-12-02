@@ -364,6 +364,8 @@ def init(app):
                 reservation = MAX_RESERVED_JOB_BYTES
                 identifier = uuid4().hex
                 root = _safe_path(JOB_ROOT / identifier, JOB_ROOT)
+                from ..document.projects import new_job
+                new_job()
                 root.mkdir(parents=True, exist_ok=False)
                 (root / ".http-document-job").write_text(identifier, encoding="ascii")
                 (root / "assets").mkdir()

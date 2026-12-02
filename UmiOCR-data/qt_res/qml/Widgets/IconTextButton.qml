@@ -8,6 +8,8 @@ Button_ {
     id: btn
     property string icon_: ""
     property string text_: ""
+    TextMetrics { id: fullLabel; font: btnText.font; text: btn.toolTip || "" }
+    readonly property real labelWidth: Math.ceil(fullLabel.advanceWidth) + size_.smallSpacing * 0.5
     property color color: theme.subTextColor
     width: size_.line + size_.smallSpacing * 2 + (text_ ? btnText.width + size_.smallSpacing * 0.5 : 0)
     implicitWidth: width

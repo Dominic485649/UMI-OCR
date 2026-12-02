@@ -1,3 +1,11 @@
+# Umi-OCR 3.2.1
+
+Extract the host and selected full plugin packages together into an empty directory. For 3.2.0, close the old instance and run `.\UmiOCR-data\runtime\python.exe -I -B .\UmiOCR-data\updater.py migrate` in the new directory. Check individual updates in About. Markdown preview requires WebView2. See [release instructions](README.md).
+
+---
+
+## Historical 3.2.0 instructions
+
 # Umi-OCR
 
 [中文](README.md) · **English** · [日本語](README_ja.md)

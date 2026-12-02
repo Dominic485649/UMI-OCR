@@ -1,4 +1,5 @@
 :root {
+    background: var(--paper);
     color-scheme: light;
     --paper: #ffffff;
     --ink: #24292f;
@@ -46,3 +47,7 @@ pre > code { padding: 0 !important; background: transparent !important; white-sp
 .empty, #notice { color: var(--muted); }
 #notice { border-top: 1px solid var(--rule); margin-top: 24px; padding-top: 12px; font-size: .9em; }
 @media (max-width: 440px) { body { padding: 16px 12px 32px; } h1 { font-size: 1.6em; } }
+
+.figure-preview { position:relative; display:inline-block; max-width:100%; vertical-align:middle; }
+.figure-preview img { display:block; }
+.figure-preview span { position:absolute; pointer-events:none; background:var(--paper) center / 100% 100% no-repeat; }

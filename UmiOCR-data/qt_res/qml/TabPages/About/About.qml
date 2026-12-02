@@ -48,6 +48,13 @@ TabPage {
                 // ==================== 软件 / 项目信息 ====================
 
                 Text_ {text: qsTr("当前版本") + "   •   " + UmiAbout.version.string}
+                Button_ { text_: qsTr("检查更新"); onClicked: UmiUpdates.check(true) }
+                Text_ { id: updateStatus; width: parent.width; wrapMode: Text.Wrap }
+                Connections {
+                    target: UmiUpdates
+                    function onStatus(value) { updateStatus.text = value }
+                }
+                Text_ { text: "PDF · PyMuPDF 1.28.2 / MuPDF 1.28.2 · " + qsTr("第三方声明见 licenses.tar") }
                 UrlList {
                     title: qsTr("项目链接")
                     urlList: [

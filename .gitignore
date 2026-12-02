@@ -82,3 +82,7 @@ build/logs/
 build/private/
 $tmp/
 temp_doc/
+
+!UmiOCR-data/updater.py
+!build/qt-portable.txt
+/build/retained/

@@ -1,3 +1,11 @@
+# Umi-OCR 3.2.1
+
+本体と必要なプラグインの完全版を空の同一フォルダーに展開します。3.2.0 からの移行は旧版を終了して新版の `.\UmiOCR-data\runtime\python.exe -I -B .\UmiOCR-data\updater.py migrate` を実行します。Markdown のプレビューには WebView2 が必要です。[詳細](README.md)
+
+---
+
+## 旧版 3.2.0 の記録
+
 # Umi-OCR
 
 [中文](README.md) · [English](README_en.md) · **日本語**

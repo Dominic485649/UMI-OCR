@@ -51,7 +51,7 @@ Item {
             title = "* "+title
         }
         Qt.callLater(() => { // 延迟一个事件循环，再激活背景鼠标响应
-            mouseAreaBackgroud.hoverEnabled = true
+            if (mouseAreaBackgroud) mouseAreaBackgroud.hoverEnabled = true
         })
     }
     function refreshValue() {
@@ -79,6 +79,7 @@ Item {
         refreshValue()
     }
     
+    property real actionWidth: -1
     // 左边 标题
     Text_ {
         objectName: "configRowTitle"
@@ -87,6 +88,7 @@ Item {
         anchors.leftMargin: size_.smallSpacing
         width: {
             const gap = size_.smallSpacing
+            if(itemRoot.actionWidth >= 0) return Math.max(0,parent.width-itemRoot.actionWidth-3*gap)
             if(!itemRoot.alignedEditor) return Math.max(0, parent.width - Math.max(size_.line, parent.width * 0.52) - gap)
             if(itemRoot.editorTopInset) return Math.max(0, parent.width - 2 * gap)
             return Math.max(0, itemRoot.editorLeft - itemRoot.editorLeadingWidth - 2 * gap)
