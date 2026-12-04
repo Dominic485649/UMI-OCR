@@ -1,4 +1,4 @@
-# 3.2.1 源码与依赖
+# 3.2.2 源码与依赖
 
 本体源码位于 [UMI-OCR](https://github.com/Dominic485649/UMI-OCR)，插件源码位于 [UMI-OCR_plugins](https://github.com/Dominic485649/UMI-OCR_plugins)。各组件对应源码见各自发布标签。本体提供共享的 [zimg 3.0.6](https://github.com/sekrit-twc/zimg/tree/release-3.0.6) Spline36，桥接代码和锁定构建步骤见本体 build/windows/Build-Spline.ps1。Windows x64 共用 Python 3.15.2，Host API 2.11。下载与构建输入见本体 build/portable-windows.lock、插件 portable-windows.lock 和原生依赖锁。可用同版本 PyPI 项目页查阅 wheel 的上游源码链接。
 

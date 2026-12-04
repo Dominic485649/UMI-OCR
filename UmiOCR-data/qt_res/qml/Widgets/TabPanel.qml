@@ -22,6 +22,7 @@ Item {
         选项卡组件中可有一个属性ctrlBar，指向一个控制栏子组件。这个子组件将会父级移动到选项卡的控制栏。
          }  */
     property var tabsModel: []
+    property bool animatePages: true
     clip: true
     id: tabPanel
 
@@ -58,10 +59,6 @@ Item {
         anchors.right: parent.right
         currentIndex: bar.currentIndex
         interactive: false // 禁止直接滑动视图本身
-        Component.onCompleted: {
-            if(!qmlapp.enabledEffect) // 关闭动画
-                contentItem.highlightMoveDuration = 0
-        }
 
         Repeater {
             model: tabsModel
@@ -74,6 +71,13 @@ Item {
                 }
             }
         }
+    }
+
+    Binding {
+        target: swipeView.contentItem
+        property: "highlightMoveDuration"
+        value: 0
+        when: swipeView.contentItem !== null && (!tabPanel.animatePages || !qmlapp.enabledEffect)
     }
 
     // 选项栏
