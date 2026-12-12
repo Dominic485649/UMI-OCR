@@ -24,7 +24,10 @@ class BatchDOC(BatchPage):
         return self._start_batch(docs, argd)
 
     def _initOutputList(self, argd, path, pageRange, pageCount, password="", attempt_id=""):
-        if argd["mission.dirType"] == "source":
+        if argd["mission.dirType"] == "sourceFolder":
+            output_dir = os.path.splitext(os.path.abspath(path))[0]
+            os.makedirs(output_dir, exist_ok=True)
+        elif argd["mission.dirType"] == "source":
             output_dir = os.path.dirname(path)
         else:
             output_dir = os.path.abspath(argd["mission.dir"])

@@ -23,7 +23,7 @@ Configs {
 
             "parser": qmlapp.globalConfigs.utilsDicts.getTbpuParser(),
             "btns": {
-                "title": qsTr("忽略区域 · 点击左侧文档设置页码和区域"),
+                "title": "👈 " + qsTr("忽略区域 · 点击左侧文档设置页码和区域"),
                 "btnsList": [],
             },
             "ignoreArea": {
@@ -70,6 +70,7 @@ Configs {
             "dirType": {
                 "title": qsTr("保存到"),
                 "optionsList": [
+                    ["sourceFolder", qsTr("原文件旁的同名文件夹")],
                     ["source", qsTr("文档原目录")],
                     ["specify", qsTr("指定目录")],
                 ],

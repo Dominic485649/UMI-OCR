@@ -148,6 +148,13 @@ Item {
             if kind == "BatchOCR":
                 assert evaluate('testRoot.config.getValue("mission.filesType.mdIndividual")').toBool() == enabled
             assert "mission.filesType.csv" not in schema
+            if kind == "BatchDOC":
+                assert evaluate('testRoot.config.getValue("mission.dirType")').toString() == "sourceFolder"
+                for mode in ("source", "specify"):
+                    evaluate(f'testRoot.config.setValue("mission.dirType", "{mode}", true); testRoot.config.flushCache()')
+                    assert settings.values[category, "mission.dirType"] == mode
+                    evaluate("testRoot.config.settingsReload()")
+                    assert evaluate('testRoot.config.getValue("mission.dirType")').toString() == mode
             # 用户后来取消 MD，旧 TXT=true 也不能再次开启它。
             evaluate('testRoot.config.setValue("mission.filesType.md", false, true); testRoot.config.flushCache(); testRoot.config.settingsReload()')
             assert not evaluate('testRoot.config.getValue("mission.filesType.md")').toBool()

@@ -9,7 +9,7 @@ from .output_pdf_one_layer import OutputPdfOneLayer
 """识别结果输出器。初始化传入参数字典：
     outputArgd = {
         "outputDir": "",  # 输出路径
-        "outputDirType": "",  # 输出目录类型，"source" 为原文件目录，"specify"为指定目录
+        "outputDirType": "",  # 输出目录类型，sourceFolder 同名文件夹，source 原目录，specify 指定目录
         "outputFileName": "",  # 输出文件名（前缀）
         "startDatetime": "",  # 开始日期字符串（标准格式）
         "ignoreBlank": True/False,  # 忽略空白文件

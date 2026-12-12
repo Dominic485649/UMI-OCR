@@ -742,6 +742,43 @@ def test_real_document_mission_text_only_and_both_pdf_artifacts():
             mailbox.finish()
 
 
+def test_doc_output_directory_modes():
+    for mode in ("sourceFolder", "source", "specify"):
+        with world(real_outputs=True) as w:
+            w.argd.update({"mission.dirType": mode, "mission.filesType.md": True})
+            inputs = []
+            for folder in ("目录甲", "目录乙"):
+                (w.root / folder).mkdir()
+                inputs.append(w.doc(Path(folder) / "记录.一.pdf"))
+            original = [Path(doc["path"]).read_bytes() for doc in inputs]
+            w.page.msnDocs(inputs, w.argd)
+            for index, doc in enumerate(inputs):
+                w.until_jobs(index + 1)
+                w.complete(index)
+            w.done()
+            for i, doc in enumerate(inputs):
+                source = Path(doc["path"])
+                assert source.read_bytes() == original[i]
+                target = {"sourceFolder": source.with_suffix(""), "source": source.parent, "specify": w.root}[mode]
+                outputs = w.page.getArtifacts(doc["path"])
+                assert len(outputs) == 1 and outputs[0]["saved"], outputs
+                path = Path(outputs[0]["path"])
+                assert path.parent == target and path.suffix == ".md" and path.is_file()
+            assert len(list(w.root.rglob("*.md"))) == 2
+
+
+def test_doc_output_folder_collision_preserves_existing_file():
+    with world() as w:
+        w.argd["mission.dirType"] = "sourceFolder"
+        doc = w.doc("记录.pdf")
+        occupied = w.root / "记录"
+        occupied.write_bytes(b"existing")
+        w.page.msnDocs([doc], w.argd)
+        w.done()
+        assert not w.manager.jobs and not w.page.getArtifacts(doc["path"])
+        assert occupied.read_bytes() == b"existing"
+
+
 def test_review_individual_output_identity_source_and_specified():
     for directory_type in ("source", "specify"):
         with world(document=False, real_outputs=True) as w:
