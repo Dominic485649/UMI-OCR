@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 152" width="1080" height="152" role="img" aria-labelledby="title">
+  <title id="title">解压本体 → 安装插件 → 粘贴图片</title>
+  <rect width="1080" height="152" rx="20" fill="#f0f7f8"/>
+  <g fill="none" stroke="#78a6b6" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M337 76h34m-9-9 9 9-9 9M697 76h34m-9-9 9 9-9 9"/>
+  </g>
+  <g font-family="Segoe UI, Microsoft YaHei, Noto Sans CJK SC, Yu Gothic, sans-serif">
+    <g transform="translate(32 0)">
+      <circle cx="42" cy="76" r="38" fill="#d3eeea"/>
+      <g transform="translate(20 54)" stroke="#087969" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round" fill="none"><path d="M3 12V7a3 3 0 0 1 3-3h10l5 6h16a3 3 0 0 1 3 3v6M6 37 2 15h41l-4 22Z"/><path d="M22 19v12m-5-5 5 5 5-5"/></g>
+      <text x="100" y="45" font-size="17" font-weight="700" letter-spacing="2" fill="#087969">01</text>
+      <text x="100" y="84" font-weight="700" font-size="26" fill="#143952">解压本体</text>
+      <text x="100" y="116" font-size="19" fill="#3b6076">运行 Umi-OCR.exe</text>
+    </g>
+    <g transform="translate(392 0)">
+      <circle cx="42" cy="76" r="38" fill="#dbeaf5"/>
+      <g transform="translate(20 54)" stroke="#24638b" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round" fill="none"><path d="M6 6h11a6 6 0 1 1 11 0h10v11a6 6 0 1 0 0 11v10H28a6 6 0 1 0-11 0H6V28a6 6 0 1 1 0-11Z"/></g>
+      <text x="100" y="45" font-size="17" font-weight="700" letter-spacing="2" fill="#087969">02</text>
+      <text x="100" y="84" font-weight="700" font-size="26" fill="#143952">安装插件</text>
+      <text x="100" y="116" font-size="19" fill="#3b6076">首次推荐 PP-OCR</text>
+    </g>
+    <g transform="translate(752 0)">
+      <circle cx="42" cy="76" r="38" fill="#d3eeea"/>
+      <g transform="translate(20 54)" stroke="#087969" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round" fill="none"><path d="M3 14V4h11m16 0h10v10m0 16v10H30m-16 0H3V30m8-16h21m-21 8h21m-21 8h12"/></g>
+      <text x="100" y="45" font-size="17" font-weight="700" letter-spacing="2" fill="#087969">03</text>
+      <text x="100" y="84" font-weight="700" font-size="26" fill="#143952">粘贴图片</text>
+      <text x="100" y="116" font-size="19" fill="#3b6076">校对并复制文字</text>
+    </g>
+  </g>
+</svg>

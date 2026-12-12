@@ -1,15 +1,12 @@
-[Translate to English](https://github-com.translate.goog/Dominic485649/UMI-OCR/blob/main/docs/README_CLI.md?_x_tr_sl=zh-CN&_x_tr_tl=en&_x_tr_hl=en&_x_tr_pto=wapp)
-
-- 命令行手册
-- [HTTP接口手册](http/README.md)
-
 # 命令行手册
 
-### 基础说明
+[手册目录](README.md)　·　[HTTP 接口](http/README.md)　·　[转发命令](http/argv.md)
 
-命令行调用入口就是主程序 `Umi-OCR.exe` 。如果你使用的是备用启动器（如`UmiOCR-data/RUN_GUI.bat`），可能无法使用命令行。
+## 基础说明
 
-本手册描述当前 3.1.x 的命令行行为；公开版本与本地候选的区别见[主 README](../README.md)。目标为 Windows 10/11 x64，便携包自带 Python；主程序与 OCR 插件分别安装。OCR 使用当前配置的后端，不固定为 CUDA 或 PP-OCRv6；CUDA 与 PaddleVL 插件均不提供 CPU 回退。界面控制和二维码指令不要求 OCR 模型。
+在本体解压目录打开 PowerShell。以下示例中的 `umi-ocr` 可以直接替换为 `.\Umi-OCR.exe`。
+
+适用于 [Umi-OCR 3.2.3](../README.md)，Windows 10 / 11 x64。OCR 使用当前启用的识别后端。PP-OCR 支持 CPU 或 DirectML GPU，PaddleOCR-VL 的区域识别需要兼容的 NVIDIA 显卡。界面控制和二维码不需要识别模型。
 
 在“全局设置 → 服务”中允许 HTTP 服务，主机保持 **仅本地（127.0.0.1）**。全新配置的 HTTP 开关默认开启，已有安装沿用保存的值；模型下载和本轮 UI 更新不自动修改它。服务端口缺省为 1224，实际端口以当前配置及运行状态为准。
 
@@ -87,7 +84,7 @@ F10 umi-ocr --screenshot screen=0 rect=50,100,300,200
 
 - 多图识别时，耗时较长；一次命令结束前不要输入下一个命令。
 - 对于截屏、粘贴、路径指令，任务参数来自“截图 OCR”标签页，后端选择使用各 OCR 页共享的“识别模型”；模型文件及设备在全局设置管理。如果不希望命令行任务弹出主窗口，请在该页关闭对应选项。界面语言与模型选择不是同一设置。
-- 选择 CUDA 后端时，模型为 PP-OCRv6_medium，参数的质量、耗时和显存影响见 [PP-OCRv6 设置说明](SETTINGS_PP_OCRV6.md)。GUI 不再提供识别预设；旧 HTTP 预设只是输入兼容层。PaddleVL 使用自身模型及参数，不能套用 CUDA 参数表。
+- PP-OCRv6 Windows ML 使用 `PP-OCRv6_medium`，设备和参数见 [PP-OCRv6 设置](SETTINGS_PP_OCRV6.md)。PaddleOCR-VL 使用[独立的模型与配置](MODEL_DOWNLOADS_VL18.md)。结构化文档任务可通过 [HTTP 接口](http/api_document.md)提交。
 - 本轮不执行屏幕捕获、HDR、混屏／多屏测试；保留指令说明不表示这些场景已验收。
 
 ### 二维码指令

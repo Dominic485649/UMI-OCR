@@ -3,11 +3,11 @@
 本文档描述 Umi-OCR 2.8 起的插件契约。**任何人都可以按本规范实现兼容插件**，
 不需要获得授权，也不需要修改本体源码。
 
-- 宿主 API 版本：`2.10`（Umi-OCR 3.1.8 起；程序版本与 Host API 版本独立）
+- 当前 Host API 为 `2.11`（Umi-OCR 3.2.1 起）。程序版本、插件版本和 Host API 分别管理。
 - 清单 schema 版本：`1`
 - 清单文件名：`umi-plugin.json`
-- 实现位置：[`py_src/plugins_controller/`](https://github.com/Dominic485649/UMI-OCR/tree/v3.0.0/UmiOCR-data/py_src/plugins_controller/)
-- 回归测试：[`tests/test_plugin_contract.py`](https://github.com/Dominic485649/UMI-OCR/blob/v3.0.0/tests/test_plugin_contract.py)
+- 实现位置：[`py_src/plugins_controller/`](../UmiOCR-data/py_src/plugins_controller/)
+- 回归测试：[`tests/test_plugin_contract.py`](../tests/test_plugin_contract.py)
 
 ---
 
@@ -150,7 +150,7 @@ Umi-OCR/
 | 写法 | 含义 |
 | --- | --- |
 | `*` 或省略 | 任意宿主版本 |
-| `>=2.8,<3.0` | 2.8 及以上、3.0 以下（**当前推荐写法**） |
+| `>=2.8,<3.0` | 2.8 及以上、3.0 以下。仅依赖 2.8 能力的插件可用此范围。 |
 | `2.7` | 精确等于 2.7（旧契约插件） |
 | `>=2.7` | 2.7 及以上 |
 
@@ -190,8 +190,8 @@ Umi-OCR/
 
 | 类型 | 用途 | 注册表 | 任务管理器 | QML 管理器 |
 | --- | --- | --- | --- | --- |
-| `ocr` | 图片 → 文本框 | [`py_src/ocr/api`](https://github.com/Dominic485649/UMI-OCR/blob/v3.0.0/UmiOCR-data/py_src/ocr/api/__init__.py) | `MissionOCR` | `OcrManager.qml` |
-| `document` | 文档 → 结构化块 + Markdown | [`py_src/document/api`](https://github.com/Dominic485649/UMI-OCR/blob/v3.0.0/UmiOCR-data/py_src/document/api/__init__.py) | `MissionDocument` | `DocumentManager.qml` |
+| `ocr` | 图片 → 文本框 | [`py_src/ocr/api`](../UmiOCR-data/py_src/ocr/api/__init__.py) | `MissionOCR` | `OcrManager.qml` |
+| `document` | 文档 → 结构化块 + Markdown | [`py_src/document/api`](../UmiOCR-data/py_src/document/api/__init__.py) | `MissionDocument` | `DocumentManager.qml` |
 
 声明宿主不认识的能力类型，插件会被标记为 `incompatible` 并列出宿主支持的类型。
 
@@ -394,13 +394,13 @@ class Api:
 ```python
 # health.py
 def check() -> dict:
-    return {"ok": True, "message": "CUDA 可用，模型完整。", "details": {...}}
+    return {"ok": True, "message": "推理设备可用，模型完整。", "details": {...}}
 ```
 
 - **只有健康检查返回 `ok=True` 时，界面才允许把该后端显示为"可用"。**
   仅仅"被发现"不等于可用。
 - 检查失败时 `message` 必须给出**可操作的下一步**，不能只报错误码。
-  参考实现：[`win32_PaddleOCRv6_WinML/health.py`](../UmiOCR-data/plugins/win32_PaddleOCRv6_WinML/health.py)
+  参考实现：[`win32_PaddleOCRv6_WinML/health.py`](https://github.com/Dominic485649/UMI-OCR_plugins/blob/main/win32_PaddleOCRv6_WinML/health.py)
 - 检查是**按需**执行的，不在启动路径上，因此可以放心导入后端做真实探测。
 - 未声明 `health` 的插件按"加载成功"处理，并在 `details.declared = false` 中如实标注。
 
@@ -436,7 +436,7 @@ class MyPage:
 > **契约 v1 的缺陷**：`tag_pages_connector.PageClass` 是硬编码的四个内置页，
 > 插件页即使声明了 `needController` 也拿不到控制器（`addPage` 返回空串，
 > 页面创建直接失败）。v2 通过
-> [`page_registry`](https://github.com/Dominic485649/UMI-OCR/blob/v3.0.0/UmiOCR-data/py_src/tag_pages/page_registry.py)
+> [`page_registry`](../UmiOCR-data/py_src/tag_pages/page_registry.py)
 > 补上了这条路径，控制器同样是惰性解析的。
 
 ---
@@ -444,7 +444,7 @@ class MyPage:
 ## 7. 国际化
 
 插件的用户可见字符串走现有的
-[`plugin_i18n.Translator`](https://github.com/Dominic485649/UMI-OCR/blob/v3.0.0/UmiOCR-data/py_src/imports/plugin_i18n.py) 流程：
+[`plugin_i18n.Translator`](../UmiOCR-data/py_src/imports/plugin_i18n.py) 流程：
 一个 UTF-8 CSV，首行是语言代码表头，首列是原文。
 
 ```csv
@@ -485,9 +485,9 @@ My OCR Engine,My OCR Engine,私のOCRエンジン
 **默认用 `append`。** 只有当插件确实需要覆盖宿主自带的某个包时才用 `prepend`，
 并在插件文档里说明原因——它会影响整个进程。
 
-随包 CPU、CUDA、VL 的 `vendor_dirs` 和 `dll_dirs` 均为空，私有依赖只由各自工作进程加载，可以同时启用。旧式宿主内插件可用 `conflicts` 声明冲突（§3.5）。
+当前 Windows x64 插件各自安装。PP-OCRv6 通过 Windows ML 工作进程执行识别。PaddleOCR-VL 使用 Windows ML 做版面检测，使用本地 llama.cpp 服务做区域识别。两个插件可以同时启用。进程内插件可用 `conflicts` 声明冲突。
 
-Host API 2.10 的 `runtime.shared_runtime` 只供独立 GPU worker 使用。该声明由归档投影器生成，锁定 Windows x64 / CPython 3.13、组种类和成员清单摘要。瘦包要求 `host_api: ">=2.10,<3.0"`，只挂载 `UmiOCR-data/shared-runtime/<sha256>/site-packages` 中明确引用的组，不加载另一插件或整个本体 `site-packages`。本体提供通用组，不带 Paddle/CUDA 或模型；旧完整插件仍能独立运行。普通和 RTX 50 档同一插件择一安装，不要覆盖解包在另一档或旧完整版上。已安装消费者仍引用的组不能随另一个插件退役。
+当前两款插件声明 `host_api: ">=2.11,<3.0"`，发行包使用 `cp315-win_amd64`。VL 单独的 GPU 运行库由组件清单的 `gpu` 字段描述，要求本体支持 `split_gpu=1`。具体布局见[构建指南](BUILD_WINDOWS_WINML.md)。旧版 Host API 2.10 引入的 `runtime.shared_runtime` 仅用于兼容相应清单的独立工作进程。
 
 ---
 
@@ -576,8 +576,9 @@ PluginInfo = {
 | 2.8 | 1 | `>=2.8,<3.0` | 支持（适配层） | 支持 | 支持 | 支持 |
 | 2.9（程序 3.1.2） | 1 | `>=2.9,<3.0` | 支持（适配层） | 支持，并新增宿主图片规范化／受限富预览 | 支持 | 支持 |
 | 2.10（程序 3.1.8） | 1 | 瘦包 `>=2.10,<3.0` | 支持（适配层） | 支持，并允许独立 worker 引用封存运行组 | 支持 | 支持 |
+| 2.11（程序 3.2.1 起） | 1 | 当前插件 `>=2.11,<3.0` | 支持（适配层） | 支持 | 支持 | 支持 |
 
-API 2.9 为增量能力；3.2.0 已退役旧版 CPU 和 CUDA PP-OCR 插件。
+声明下限时请按实际使用的能力选择。下方最小示例只需 2.8。3.2.0 起不再加载旧版 CPU 和 CUDA PP-OCR 插件，当前 PP-OCR 的设备选择在同一个 Windows ML 插件内完成。
 `py_src.utils.image_formats` 提供统一图片／文档格式及文件过滤器；
 `py_src.document.image_input` 提供带预算的图片帧读取与任务级 PNG 规范化上下文。
 依赖这些新增接口或富 Markdown 预览的插件须声明 `host_api: ">=2.9,<3.0"`，
@@ -655,7 +656,7 @@ class Api:
         pass
 ```
 
-解压到 `UmiOCR-data/plugins/` 后刷新插件状态，就能在【全局设置 → 文字识别 → 当前接口】里选到它。
+解压到 `UmiOCR-data/plugins/` 后刷新插件状态，就能在OCR 功能页的「识别模型」里选到它。
 
 ---
 

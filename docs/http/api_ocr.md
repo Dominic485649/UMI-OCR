@@ -1,22 +1,8 @@
-## 目录
+# 图片 OCR
 
-### 图片识别
+[HTTP 手册](README.md)　·　[图片 OCR](api_ocr.md)　·　[普通文档](api_doc.md)　·　[结构化文档](api_document.md)　·　[二维码](api_qrcode.md)　·　[命令行](argv.md)
 
-1. [图片OCR：参数查询](#/api/ocr/get_options)
-2. [图片OCR：Base64 识别](#/api/ocr)
-
-### 文档识别（PDF识别）
-
-- [文档识别流程](api_doc.md#/api/doc)
-
-### 二维码识别
-
-1. [二维码：Base64 识别](api_qrcode.md#/api/qrcode)
-2. [二维码：从文本生成图片](api_qrcode.md#/api/qrcode/text)
-
-### 命令行
-
-- [命令行接口](argv.md#/argv)
+用 `GET /api/backends` 查看已启用的后端。查询时可用 `GET /api/ocr/get_options?backendId=current`。识别时将可选的 `backendId` 放在 JSON 顶层，与 `base64` 和 `options` 并列。可选的 `taskTimeoutSeconds` 为 1–300 的整数。以下模型参数以 PP-OCRv6 Windows ML 3.2.1 为例。
 
 <a id="/api/ocr/get_options"></a>
 
@@ -44,14 +30,14 @@ URL：`/api/ocr/get_options`
 返回一个json字符串，记录 **图片OCR接口** 的参数定义。
 
 <details>
-<summary>PP-OCRv6 CUDA 主要返回项示例（点击展开）</summary>
+<summary>PP-OCRv6 Windows ML 主要返回项示例（点击展开）</summary>
 
 ```json
 {
     "ocr.detModel": {"type":"enum", "default":"PP-OCRv6_medium"},
     "ocr.recModel": {"type":"enum", "default":"PP-OCRv6_medium"},
     "ocr.docOrientation": {"type":"boolean", "default":true},
-    "ocr.undistort": {"type":"enum", "default":"auto"},
+    "ocr.undistort": {"type":"enum", "default":"on"},
     "ocr.textlineOrientation": {"type":"enum", "default":"on"},
     "ocr.longSide": {"type":"number", "default":4000, "min":640, "max":8000},
     "ocr.recBatchSize": {"type":"number", "default":6, "min":1, "max":64},
@@ -86,8 +72,8 @@ URL：`/api/ocr/get_options`
 | 键 | 默认值 | 类型/范围 | 说明 |
 | --- | --- | --- | --- |
 | `ocr.preset`（仅旧输入兼容） | 不传则不展开 | `speed` / `balanced` / `accuracy` / `custom` | 当前查询不返回此项，GUI 不显示；前三种旧值覆盖受管字段，自定义参数请用 `custom` 或不传。 |
-| `ocr.detModel` | `"PP-OCRv6_medium"` | 固定枚举 | 当前 PP-OCRv6 CUDA 插件固定使用 medium 检测模型。 |
-| `ocr.recModel` | `"PP-OCRv6_medium"` | 固定枚举 | 当前 PP-OCRv6 CUDA 插件固定使用统一多语言模型，不提供识别语言包参数。 |
+| `ocr.detModel` | `"PP-OCRv6_medium"` | 固定枚举 | 当前 PP-OCRv6 Windows ML 插件固定使用 medium 检测模型。 |
+| `ocr.recModel` | `"PP-OCRv6_medium"` | 固定枚举 | 当前 PP-OCRv6 Windows ML 插件固定使用统一多语言模型，不提供识别语言包参数。 |
 | `ocr.docOrientation` | `true` | 布尔 | 文档方向分类；提高旋转文档质量并增加少量耗时。 |
 | `ocr.undistort` | `"auto"` | `off` / `auto` / `on` | 去扭曲；HTTP 图片任务按截图处理，`auto` 不启用 UVDoc。 |
 | `ocr.textlineOrientation` | `"on"` | `off` / `auto` / `on` | 文本行方向分类；提高复杂排版质量并增加耗时和显存。 |
@@ -98,7 +84,7 @@ URL：`/api/ocr/get_options`
 | `tbpu.ignoreArea` | `[]` | 嵌套数字列表 | 每项为 `[[x1,y1],[x2,y2]]`。 |
 | `data.format` | `"dict"` | `dict` / `text` | 返回详细块或纯文本。 |
 
-CUDA 设备和预处理线程属于全局 OCR 插件设置，不是单次 HTTP 参数。修改后自动生效；活动任务先按旧配置完成，新任务等待切换。OCR 选项的完整资源影响见 [PP-OCRv6 设置说明](../SETTINGS_PP_OCRV6.md)。
+设备与 DirectML 适配器在全局插件设置中调整。活动任务结束后才会切换。详见 [PP-OCRv6 设置](../SETTINGS_PP_OCRV6.md)。
 
 - 关于忽略区域 `tbpu.ignoreArea` ：
     - 示例：假设忽略区域包含3个矩形框，那么 `tbpu.ignoreArea` 的格式类似：
@@ -109,10 +95,7 @@ CUDA 设备和预处理线程属于全局 OCR 插件设置，不是单次 HTTP �
             [[400,0],[500,30]]  // 第3个
         ]
         ```
-    - 注意，完全处于忽略区域框内部的整个文本块（而不是单个字符）会被忽略。如下图所示，黄色边框的深色矩形是一个忽略区域。那么只有`key_mouse`才会被忽略。`pubsub_connector.py`、`pubsub_service.py` 这两个文本块得以保留。
-
-<p align="center"><img src="https://tupian.li/images/2024/05/30/66587bf03ae15.png" alt="忽略区域范围示例.png" style="width: 80%;"></p>
-
+    - 只有完整落入矩形的文字块会被忽略。文字块只与矩形局部相交时，仍会保留。
 
 对于上述返回值示例，可以组装出这样的参数字典：
 

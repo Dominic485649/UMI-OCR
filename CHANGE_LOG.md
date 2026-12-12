@@ -1,3 +1,24 @@
+# main · 尚未随安装包发布
+
+- 批量文档的新配置默认保存到原文件旁的同名文件夹。继续保留文档原目录和指定目录选项，已保存的选择不变。忽略区域提示增加位置指引。
+- 重写中文、英文、日文首页及[使用手册](docs/README.md)，更新实机截图、插件安装、模型迁移、PDF 对比和 HTTP 示例。
+
+# [v3.2.3](https://github.com/Dominic485649/UMI-OCR/releases/tag/v3.2.3) · Windows x64
+
+- 文档解析整篇预览随滚动加载，回收远处的内容。追加页面时保留阅读位置。应用通知显示在 WebView2 上方且不抢焦点。
+- 批量识别和普通文档 HTTP 下载移除 CSV。`file_types` 含 `csv` 时整个请求返回业务码 `203`。需要逐页结果可改为 `jsonl`。
+- 配套 [PaddleOCR-VL 3.2.4](https://github.com/Dominic485649/UMI-OCR_plugins/releases/tag/paddlevl-v3.2.4) 将 PDF 导出移到后台，按版面块适配字号。文字版 PDF 原位保留插图，识别出的图中文字可搜索。插件的文档解析页也移除了 CSV。[查看导出对比](docs/PDF_EXPORT.md)
+
+# [v3.2.2](https://github.com/Dominic485649/UMI-OCR/releases/tag/v3.2.2) · Windows x64
+
+- 配合 [PaddleOCR-VL 3.2.3](https://github.com/Dominic485649/UMI-OCR_plugins/releases/tag/paddlevl-v3.2.3)，修复窗口最大化、还原或切换结果标签后预览偏移的问题。
+
+# [v3.2.1](https://github.com/Dominic485649/UMI-OCR/releases/tag/v3.2.1) · Windows x64
+
+- 本体切换到 Python 3.15 与 Host API 2.11。首页按组件管理更新，支持导入离线清单、校验和复用单独的 VL 运行库。
+- Markdown 富预览使用系统 WebView2，支持项目图片、表格、公式与代码。PP-OCR 完整包包含模型。
+- 同期 VL 插件 3.2.1 使用 [VL 1.6 与 V3](docs/MODEL_DOWNLOADS.md)。随后独立更新的插件 3.2.2 引入 [VL 1.8 与 V4](docs/MODEL_DOWNLOADS_VL18.md)、跨页处理与解析页码设置。
+
 # v3.2.0 Windows ML 本地交付
 
 - 本体、PP-OCRv6 Windows ML、PaddleVL 适配器与配套运行包本次统一为 3.2.0，Host API 仍为 2.10。纯本体不内置推理插件。

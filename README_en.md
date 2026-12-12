@@ -1,35 +1,55 @@
-# Umi-OCR 3.2.1 · Windows x64
+<p align="center">
+  <a href="README.md">简体中文</a> · <a href="README_en.md">English</a> · <a href="README_ja.md">日本語</a>
+</p>
 
-[中文](README.md) · **English** · [日本語](README_ja.md)
+<h1 align="center">
+  <img src="docs/images/icon-256.png" width="78" alt=""><br>
+  Umi-OCR
+</h1>
 
-Offline OCR for Windows 10/11 x64. Supports image and PDF batches, screenshot OCR, QR/barcodes, Markdown results, CLI and HTTP APIs.
+<p align="center"><strong>Read text from images, organize scans, and turn illustrated pages into Markdown or searchable PDFs. All on your PC.</strong></p>
 
-Maintained by [Dominic485649](https://github.com/Dominic485649), based on [hiroi-sora/Umi-OCR](https://github.com/hiroi-sora/Umi-OCR). Original attribution and [translation credits](docs/ACKNOWLEDGEMENTS.md) are retained.
+<p align="center">
+  <a href="https://github.com/Dominic485649/UMI-OCR/releases/tag/v3.2.3"><img alt="Umi-OCR v3.2.3" src="https://img.shields.io/badge/Umi--OCR-v3.2.3-087F73?style=flat-square"></a>
+  <img alt="Windows 10 / 11 x64" src="https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-25638B?style=flat-square">
+  <a href="COPYING"><img alt="AGPL-3.0-or-later" src="https://img.shields.io/badge/AGPL-3.0%2B-465967?style=flat-square"></a>
+</p>
 
-## Install from the home tab
+<p align="center">
+  <a href="https://github.com/Dominic485649/UMI-OCR/releases/tag/v3.2.3"><strong>Download for Windows</strong></a>　·　<a href="docs/README.md">Guides (中文)</a>　·　<a href="https://github.com/Dominic485649/UMI-OCR_plugins">Plugins</a>　·　<a href="CHANGE_LOG.md">Changelog</a>
+</p>
 
-1. Get `Umi-OCR_v3.2.1_Windows_x64.tar.xz` from the [host release](https://github.com/Dominic485649/UMI-OCR/releases/tag/v3.2.1). Extract it to an empty writable folder and launch `Umi-OCR.exe`. Markdown preview needs WebView2.
-2. On the leftmost tab, under **Current version (当前版本)**, choose **Download and install (下载安装)** beside a plugin. Export any unsaved results before confirming. After restart, repeat for the other plugin if needed.
-3. [PP-OCR](https://github.com/Dominic485649/UMI-OCR_plugins/releases/tag/ppocr-v3.2.1) includes its models. [PaddleOCR-VL](https://github.com/Dominic485649/UMI-OCR_plugins/releases/tag/paddlevl-v3.2.1) installs the GPU runtime as needed and requires the models below. Choose the recognition model on the OCR task page.
+<img src="docs/images/3.2/preview-en.png" width="100%" alt="Document parsing in Umi-OCR. The detected regions are shown on the left and the illustrated Markdown preview on the right.">
 
-For **offline installation (离线安装)**, put each plugin's `release.json` and its original `.tar.xz` archives in a separate folder. Include both the plugin and `_gpu.tar.xz` for a fresh VL install. Verify against the release's `SHA256SUMS.txt`, then select the plugin's **`release.json`** on the home tab.
+<p align="center"><sub>A field note about the water cycle, parsed with PaddleOCR-VL 1.8. Compare the page layout with the Markdown preview.</sub></p>
 
-## VL runtime and models
+## Your first scan in three steps
 
-- **GPU runtime** — Requires a compatible NVIDIA GPU and driver. Under **VL 运行库** on the home tab, choose **下载** to download or **校验修复** to verify and repair. Compatible, verified files are reused. For offline repair, use **导入** to select the unopened **`_gpu.tar.xz`** from the installed VL version's release.
-- **Models** — Open **Global settings → Plugin management → PaddleOCR-VL 1.6**. Use **Download** on each required row. After verification, the app fills in the path under the plugin's `model/` folder. Offline, use the folder buttons to select the [main and projector GGUF files](https://huggingface.co/PaddlePaddle/PaddleOCR-VL-1.6-GGUF) separately. Full document parsing also needs [PP-DocLayoutV3](https://huggingface.co/PaddlePaddle/PP-DocLayoutV3_onnx). Place the file at `PP-DocLayoutV3-ONNX/document_layout/inference.onnx` and select **`PP-DocLayoutV3-ONNX`**. Keep external files in place.
+![Extract the app, install an OCR plugin, and paste an image](docs/images/3.2/start-en.svg)
 
-See the [Chinese guide](README.md) for exact filenames and migration from 3.2.0.
+1. **Extract the app.** Download `Umi-OCR_v3.2.3_Windows_x64.tar.xz` from [Assets in v3.2.3](https://github.com/Dominic485649/UMI-OCR/releases/tag/v3.2.3). Extract both layers into an empty folder you can write to, then run `Umi-OCR.exe`.
+2. **Install a plugin.** Under **New Tab → Current version**, choose **下载安装** next to PP-OCR. Confirm and let the app restart. The package includes the models and runs on a CPU or DirectML GPU.
+3. **Read an image.** Open **Screenshot OCR**, paste or drop an image, and review the text on the right before copying it. Once the models are available, recognition works offline.
 
-## Guides and licensing
+Use [PP-OCR 3.2.1](https://github.com/Dominic485649/UMI-OCR_plugins/releases/tag/ppocr-v3.2.1) for everyday OCR. For page layout, tables and figures, choose [PaddleOCR-VL 3.2.4](https://github.com/Dominic485649/UMI-OCR_plugins/releases/tag/paddlevl-v3.2.4). It requires a compatible NVIDIA GPU, the matching GPU runtime and [three model components](docs/MODEL_DOWNLOADS_VL18.md). [Enable the document parsing tab](docs/UI_UNLOCK.md) to use the view above. Rich previews require WebView2.
 
-- [User guide](docs/USER_GUIDE.md) · [Model downloads](docs/MODEL_DOWNLOADS.md)
-- [CLI](docs/README_CLI.md) · [HTTP](docs/http/README.md) · [Documentation index](docs/README.md)
-- [Windows ML build guide](docs/BUILD_WINDOWS_WINML.md) · [Plugin API](docs/PLUGIN_API.md)
-- [Changelog](CHANGE_LOG.md)
+[Offline setup and updates](docs/INSTALL.md) · [Screenshots](docs/UI_SHOWCASE.md) · [Document parsing API](docs/http/api_document.md) · Detailed guides are in Chinese.
 
-Original Umi-OCR remains under its MIT [LICENSE](LICENSE). Fork additions/modifications and the combined PyMuPDF distribution are [AGPL-3.0-or-later](COPYING). Paid delivery or support does not restrict recipients' rights. Third-party runtimes and models retain their respective terms. No additional trademark/model authorization is claimed.
+## From one image to a whole book
 
-Capture, HDR and mixed/multiple-monitor validation remains **NOT_RUN**, not a pass inferred from unrelated tests. Other platforms are not built in this round.
+| Screenshot OCR | Batch OCR |
+| :--- | :--- |
+| [![Screenshot OCR](docs/images/3.2/ocr.png)](docs/USER_GUIDE.md) | [![Batch OCR](docs/images/3.2/batch.png)](docs/USER_GUIDE.md) |
+| Paste a picture or drop a file. Check the text against the highlighted regions and copy it. | Add files or a folder, review each result and save Markdown or JSONL. |
 
-[Issues](https://github.com/Dominic485649/UMI-OCR/issues) · [Support group](https://qm.qq.com/q/5XHoXCOU26)
+- **Work with PDFs.** Batch Documents can extract existing text or run OCR page by page. Document parsing exports Markdown, JSON and PDF. The preview loads as you scroll, and you can keep reading during PDF export.
+- **Keep the illustrations.** Layered PDFs preserve the original page. Text PDFs fit the text into its detected regions and keep illustrations in place. Both let you search text recognized inside figures. [Compare actual exports](docs/PDF_EXPORT.md)
+- **Automate a workflow.** Read or generate QR codes and barcodes, or integrate the [CLI](docs/README_CLI.md) and [HTTP API](docs/http/README.md) with your tools.
+
+## Project and community
+
+[Dominic485649](https://github.com/Dominic485649) maintains this fork of [hiroi-sora/Umi-OCR](https://github.com/hiroi-sora/Umi-OCR). Thanks to the [original author, translators and contributors](docs/ACKNOWLEDGEMENTS.md). [Report an issue](https://github.com/Dominic485649/UMI-OCR/issues), [build a plugin](docs/PLUGIN_API.md) or join [AWJ | Umi-OCR on QQ](https://qm.qq.com/q/5XHoXCOU26).
+
+The original project retains its [MIT license](LICENSE). Additions and modifications in this fork and the combined distribution are covered by [AGPL-3.0-or-later](COPYING). Third-party components and models have their own terms. Paid delivery or support does not limit recipients’ open-source rights.
+
+[Build on Windows](docs/BUILD_WINDOWS_WINML.md) · [Corresponding source](SOURCE-CODE.md) · [Distribution terms](LICENSES/COMBINED_DISTRIBUTION.md)

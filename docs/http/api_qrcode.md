@@ -1,24 +1,6 @@
-## 目录
+# 二维码与条码
 
-### 图片识别
-
-1. [图片OCR：参数查询](api_ocr.md#/api/ocr/get_options)
-2. [图片OCR：Base64 识别](api_ocr.md#/api/ocr)
-
-### 文档识别（PDF识别）
-
-- [文档识别流程](api_doc.md#/api/doc)
-
-### 二维码识别
-
-1. [二维码：Base64 识别](#/api/qrcode)
-2. [二维码：从文本生成图片](#/api/qrcode/text)
-
-### 命令行
-
-- [命令行接口](argv.md#/argv)
-
----
+[HTTP 手册](README.md)　·　[图片 OCR](api_ocr.md)　·　[普通文档](api_doc.md)　·　[结构化文档](api_document.md)　·　[二维码](api_qrcode.md)　·　[命令行](argv.md)
 
 <a id="/api/qrcode"></a>
 

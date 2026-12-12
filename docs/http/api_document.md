@@ -1,13 +1,17 @@
 # 结构化文档 HTTP API
 
-此接口使用插件声明的 `document` 能力，与旧 `/api/doc/*` 的分页文字 OCR 不同。主程序不内置推理模型，必须先安装、启用并配置提供该能力的插件。
+[HTTP 手册](README.md)　·　[普通文档 OCR](api_doc.md)　·　[模型配置](../MODEL_DOWNLOADS_VL18.md)
+
+本接口需要插件的 `document` 能力。本体 3.2.3 搭配 PaddleOCR-VL 插件 3.2.4 时，请先配置 VL 1.8 的主模型、视觉投影与 PP-DocLayoutV4。图形任务页可单独启用。只需逐页文字或普通可搜索 PDF 时可使用 [`/api/doc/*`](api_doc.md)。
+
+`upload` 上传一次，带返回的 `jobId` 轮询 `result`。完成后用 `download` 下载，或在执行期间用 `cancel` 取消。查询成功与任务成功分别判断。
 
 ## 后端与配置
 
 - `GET /api/backends` 返回已启用的 OCR/document 后端列表，不代表已完成 GPU 健康检查。
 - `GET /api/document/get_options?backendId=current` 返回结构化文档参数。
 - `backendId` 为 `current` 时，在接纳任务时冻结当前 document 后端及有效配置。也可以显式指定已启用插件 ID。
-- 请求选择不会改变 GUI 模型。实际模型资源在 GUI/HTTP/预热之间串行复用。3.2.0 PaddleVL 版面走 Windows ML，区域识别使用共享 llama.cpp 服务；Spotting 不加载版面模型。
+- 请求选用的后端不会改变界面的选择。界面、HTTP 与预热任务复用模型资源。版面检测使用 Windows ML，区域识别使用本地 llama.cpp 服务。图片文字定位无需加载版面模型。
 - 只提供 OCR 能力的插件不能冒充结构化文档后端。
 
 ## 上传与执行
@@ -69,7 +73,14 @@
 {"jobId": "上传返回的任务ID", "format": "zip"}
 ```
 
-`format` 支持 `md`、`json`、`zip`，以及仅供 HTTP 兼容的 `txt`。`md` 返回 `document.md`；`txt` 返回与 `md` 字节完全相同的 UTF-8 Markdown，MIME 为 `text/plain`，文件名为 `document.md.txt`，不再是独立纯文本生成器。默认 ZIP 只包含 `document.md`、`document.json` 与资源，不附送 TXT。
+| `format` | 结果 |
+| --- | --- |
+| `md` | `document.md`，UTF-8 Markdown |
+| `json` | 结构化结果，包含版面块和资源信息 |
+| `zip` | `document.md`、`document.json` 和图片资源，归档内使用相对路径 |
+| `txt` | 旧客户端兼容，与 `md` 字节相同，MIME 为 `text/plain`，文件名为 `document.md.txt` |
+
+本接口不提供 CSV、JSONL 或 PDF 下载。需要按页处理时可读取结果中的逐页数据。需要文字版 PDF 保留插图时，请使用[桌面端文档解析](../PDF_EXPORT.md)。
 
 结束后可下载完整或部分结果，正文不混入警告。仅完成部分页时，Markdown 按原页号排序导出；JSON 保留部分标记和逐页结果。ZIP 内 Markdown 和 JSON 的资源地址均改为归档内的相对路径。结果中的 `text` 字段及旧接口 `format=text` 仍保留，不受文件格式迁移影响。
 
@@ -79,8 +90,6 @@
 
 ## 旧接口兼容
 
-`/api/ocr` 和旧 `/api/doc/*` 的既有响应结构保留。旧文档通过 multipart 表单的 `backendId` 字段指定后端，`json` 仍为既有扁平 options。3.2.0 显式指定退役的 `win32_PaddleOCRv6_CPU` 或 `win32_PaddleOCRv6_CUDA` 会返回 `UNSUPPORTED_CAPABILITY`，不会静默换到 WinML。
+`/api/ocr` 和旧 `/api/doc/*` 的既有响应结构保留。旧文档通过 multipart 表单的 `backendId` 字段指定后端，`json` 仍为既有扁平 options。显式指定已退役的 `win32_PaddleOCRv6_CPU` 或 `win32_PaddleOCRv6_CUDA` 会返回 `UNSUPPORTED_CAPABILITY`，不会静默换到 WinML。
 
 旧 `/api/doc/*` 仍是分页渲染/提图后执行文字 OCR，不返回这里的版面、表格、公式与结构化资源协议。旧 `ocr.preset` 只在 HTTP 兼容边界展开，不恢复 GUI 的识别预设。
-
-本文是本轮接口契约，不代替实际验收记录。候选程序的 GPU、错误、取消、部分结果与资源测试须以同版本源码和产物的审计材料为准。

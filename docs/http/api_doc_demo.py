@@ -1,11 +1,16 @@
 # https://github.com/Dominic485649/UMI-OCR/blob/main/docs/http/api_doc.md#/api/doc
 
+import argparse
 import os
 import json
 import time
 import requests
 
-base_url = "http://127.0.0.1:1224"
+parser = argparse.ArgumentParser(description="Run document OCR and download the results.")
+parser.add_argument("file", help="Path to a local PDF or another supported document")
+parser.add_argument("--base-url", default="http://127.0.0.1:1224", help="Umi-OCR service URL")
+args = parser.parse_args()
+base_url = args.base_url.rstrip("/")
 
 url = "{}/api/doc/upload".format(base_url)
 
@@ -14,7 +19,7 @@ print("===== 1. Upload file, get task ID =====")
 print("== URL:", url)
 
 # File to be recognized
-file_path = r"XXXXX.pdf"
+file_path = args.file
 # Task parameters
 options_json = json.dumps(
     {
@@ -98,15 +103,12 @@ print("== URL:", url)
 # Download file parameters
 download_options = {
     "file_types": [
-        "txt",
-        "txtPlain",
+        "md",
         "jsonl",
         "pdfLayered",
         "pdfOneLayer",
     ],
-    # ↓ `ingore_blank` is a typo. If you are using Umi-OCR version 2.1.4 or earlier, please use this incorrect spelling.
-    # ↓ If you are using the latest code-built version of Umi-OCR, please use the corrected spelling `ignore_blank`.
-    "ingore_blank": False,  # Do not ignore blank pages
+    "ignore_blank": False,  # Do not ignore blank pages
 }
 download_options["id"] = id
 data_str = json.dumps(download_options)
@@ -116,7 +118,7 @@ res_data = json.loads(response.text)
 assert res_data["code"] == 100, "Failed to get download URL: {}".format(res_data)
 
 url = res_data["data"]
-name = res_data["name"]
+name = os.path.basename(res_data["name"])
 
 print("===================================")
 print("===== 4. Download target file =====")
@@ -139,7 +141,7 @@ with open(download_path, "wb") as file:
         if chunk:
             file.write(chunk)
             downloaded_size += len(chunk)
-            if downloaded_size >= log_size:
+            if total_size and downloaded_size >= log_size:
                 log_size = downloaded_size + 10485760
                 progress = (downloaded_size / total_size) * 100
                 print(

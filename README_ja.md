@@ -1,34 +1,55 @@
-# Umi-OCR 3.2.1 · Windows x64
+<p align="center">
+  <a href="README.md">简体中文</a> · <a href="README_en.md">English</a> · <a href="README_ja.md">日本語</a>
+</p>
 
-[中文](README.md) · [English](README_en.md) · **日本語**
+<h1 align="center">
+  <img src="docs/images/icon-256.png" width="78" alt=""><br>
+  Umi-OCR
+</h1>
 
-Windows 10/11 x64 向けのオフライン OCR ツールです。画像・PDF の一括認識、画面 OCR、QR コード、Markdown 出力、CLI、HTTP API に対応します。
+<p align="center"><strong>画像から文字を読み取り、図入りの資料を Markdown や検索可能な PDF に。処理は PC 内で完結します。</strong></p>
 
-本 fork の開発・保守は [Dominic485649](https://github.com/Dominic485649)、原作者は [hiroi-sora](https://github.com/hiroi-sora/Umi-OCR) です。元の著作権表示と[翻訳への貢献](docs/ACKNOWLEDGEMENTS.md)を保持しています。
+<p align="center">
+  <a href="https://github.com/Dominic485649/UMI-OCR/releases/tag/v3.2.3"><img alt="Umi-OCR v3.2.3" src="https://img.shields.io/badge/Umi--OCR-v3.2.3-087F73?style=flat-square"></a>
+  <img alt="Windows 10 / 11 x64" src="https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-25638B?style=flat-square">
+  <a href="COPYING"><img alt="AGPL-3.0-or-later" src="https://img.shields.io/badge/AGPL-3.0%2B-465967?style=flat-square"></a>
+</p>
 
-## ホームからプラグインをインストール
+<p align="center">
+  <a href="https://github.com/Dominic485649/UMI-OCR/releases/tag/v3.2.3"><strong>Windows 版をダウンロード</strong></a>　·　<a href="docs/README.md">使い方（中国語）</a>　·　<a href="https://github.com/Dominic485649/UMI-OCR_plugins">プラグイン</a>　·　<a href="CHANGE_LOG.md">更新履歴</a>
+</p>
 
-1. [本体のリリース](https://github.com/Dominic485649/UMI-OCR/releases/tag/v3.2.1)から `Umi-OCR_v3.2.1_Windows_x64.tar.xz` を入手します。書き込み可能な空のフォルダーに展開し、`Umi-OCR.exe` を起動します。Markdown のプレビューには WebView2 が必要です。
-2. 左端のタブの「現在のバージョン（当前版本）」で、使いたいプラグインの「下载安装」をクリックします。未保存の結果を先にエクスポートしてから確定します。再起動後、もう一方のプラグインも同じ手順で追加できます。
-3. [PP-OCR](https://github.com/Dominic485649/UMI-OCR_plugins/releases/tag/ppocr-v3.2.1) はモデルを同梱しています。[PaddleOCR-VL](https://github.com/Dominic485649/UMI-OCR_plugins/releases/tag/paddlevl-v3.2.1) は必要に応じて GPU ランタイムも取得します。以下のモデルを設定し、OCR の作業画面で認識モデルを選択します。
+<img src="docs/images/3.2/preview-ja.png" width="100%" alt="文書解析画面。左に元のページと検出領域、右に挿絵付きの Markdown プレビューが表示されています。">
 
-オフラインでは、各リリースの `release.json` と `.tar.xz` を元の名前のままプラグイン別のフォルダーに保存します。VL の初回導入には `_gpu.tar.xz` も必要です。`SHA256SUMS.txt` で照合し、ホームの「离线安装」で該当する **`release.json`** を選びます。
+<p align="center"><sub>PaddleOCR-VL 1.8 で水の循環をテーマにした観察ノートを解析。原稿のレイアウトと Markdown を見比べられます。</sub></p>
 
-## VL のランタイムとモデル
+## 3 ステップで始める
 
-- **GPU ランタイム** — 対応する NVIDIA GPU とドライバーが必要です。ホームの「VL 运行库」で「下载」または「校验修复」を選びます。検証済みの互換ファイルは再利用されます。オフラインでは「导入」でインストール済みの VL と同じリリースの **`_gpu.tar.xz`** を展開せずに選びます。
-- **モデル** — 「全体設定 → プラグイン管理 → PaddleOCR-VL 1.6」で必要な項目のダウンロードボタンを押します。検証後、プラグイン内の `model/` にあるファイルのパスが自動で設定されます。オフラインでは各行のフォルダーボタンで[主モデルと視覚投影の GGUF](https://huggingface.co/PaddlePaddle/PaddleOCR-VL-1.6-GGUF) を個別に選びます。文書全体の解析には [PP-DocLayoutV3](https://huggingface.co/PaddlePaddle/PP-DocLayoutV3_onnx) も必要です。`PP-DocLayoutV3-ONNX/document_layout/inference.onnx` に配置し、**`PP-DocLayoutV3-ONNX`** を選びます。外部ファイルは元の場所に保管してください。
+![本体を展開し、プラグインを追加して画像を貼り付ける](docs/images/3.2/start-ja.svg)
 
-ファイル名と 3.2.0 からの移行手順は[中国語のガイド](README.md)を参照してください。
+1. **本体を展開**　[v3.2.3 の Assets](https://github.com/Dominic485649/UMI-OCR/releases/tag/v3.2.3) から `Umi-OCR_v3.2.3_Windows_x64.tar.xz` をダウンロードします。書き込み可能な空のフォルダーに最後まで展開し、`Umi-OCR.exe` を実行します。
+2. **プラグインを追加**　「新規タブ → 現在のバージョン」で PP-OCR の横にある「下载安装」を選びます。確認後、再起動を待ちます。モデルは同梱されており、CPU または DirectML 対応 GPU で使えます。
+3. **画像を読み取る**　「スクリーンショット OCR」に画像を貼り付けるか、ドラッグします。右側で文字を確認してコピーできます。モデルの準備が済めばオフラインで利用できます。
 
-## 文書とライセンス
+普段の文字起こしには [PP-OCR 3.2.1](https://github.com/Dominic485649/UMI-OCR_plugins/releases/tag/ppocr-v3.2.1)、レイアウトや表、挿絵の解析には [PaddleOCR-VL 3.2.4](https://github.com/Dominic485649/UMI-OCR_plugins/releases/tag/paddlevl-v3.2.4) が適しています。後者には対応する NVIDIA GPU、同じリリースの GPU ランタイム、[3 種類のモデル](docs/MODEL_DOWNLOADS_VL18.md) が必要です。上の画面を使うには[文書解析タブを有効にします](docs/UI_UNLOCK.md)。リッチプレビューには WebView2 が必要です。
 
-[利用ガイド](docs/USER_GUIDE.md) · [モデル取得](docs/MODEL_DOWNLOADS.md) · [CLI](docs/README_CLI.md) · [HTTP](docs/http/README.md) · [文書一覧](docs/README.md)
+[オフライン導入と更新](docs/INSTALL.md) · [画面例](docs/UI_SHOWCASE.md) · [文書解析 API](docs/http/api_document.md)　詳しい手順は中国語です。
 
-[Windows ML ビルド](docs/BUILD_WINDOWS_WINML.md) · [プラグイン API](docs/PLUGIN_API.md) · [変更ログ](CHANGE_LOG.md)
+## 画像 1 枚から書籍 1 冊まで
 
-元の Umi-OCR は MIT [LICENSE](LICENSE)、本 fork の追加・変更部分および PyMuPDF を組み合わせた配布物は [AGPL-3.0-or-later](COPYING) に従います。有償提供によって受領者の権利を制限しません。モデル、NVIDIA、その他の第三者コンポーネントには各々の条件が適用され、新たな商標・モデルの使用許諾を主張しません。
+| スクリーンショット OCR | 一括 OCR |
+| :--- | :--- |
+| [![スクリーンショット OCR](docs/images/3.2/ocr.png)](docs/USER_GUIDE.md) | [![一括 OCR](docs/images/3.2/batch.png)](docs/USER_GUIDE.md) |
+| 画像を貼り付けたり、ファイルをドロップしたりして、検出箇所を確認しながら文字をコピーできます。 | 複数の画像やフォルダーを追加し、結果をファイルごとに確認して Markdown や JSONL に保存できます。 |
 
-画面キャプチャ、HDR、混在・複数ディスプレイの検証は **NOT_RUN** のままです。他の検証結果を代用しません。今回の対象は Windows x64 のみです。
+- **PDF を整理**　文書の一括処理では、埋め込みテキストの抽出やページごとの OCR ができます。文書解析では Markdown、JSON、PDF に出力できます。プレビューはスクロールに合わせて読み込まれ、PDF の出力中も閲覧できます。
+- **挿絵を原位置に保持**　2 層 PDF は元のページ全体を保持します。テキスト版 PDF は検出枠に合わせて本文を組み直し、挿絵を残します。どちらも図中で認識した文字を検索できます。[実際の出力を比較](docs/PDF_EXPORT.md)
+- **自動化**　QR コードやバーコードの読み取りと生成に対応。[コマンドライン](docs/README_CLI.md) や [HTTP API](docs/http/README.md) からも利用できます。
 
-[不具合報告](https://github.com/Dominic485649/UMI-OCR/issues) · [サポート](https://qm.qq.com/q/5XHoXCOU26)
+## プロジェクトとコミュニティ
+
+[hiroi-sora/Umi-OCR](https://github.com/hiroi-sora/Umi-OCR) を基に、[Dominic485649](https://github.com/Dominic485649) がこのフォークを保守しています。[原作者、翻訳者、貢献者の皆さま](docs/ACKNOWLEDGEMENTS.md) に感謝します。[不具合の報告](https://github.com/Dominic485649/UMI-OCR/issues)・[プラグイン開発](docs/PLUGIN_API.md)・[QQ グループ「AWJ | Umi-OCR」](https://qm.qq.com/q/5XHoXCOU26)
+
+原プロジェクトの [MIT ライセンス](LICENSE) は維持されます。このフォークで追加・変更したコードと組み合わせて配布する成果物には [AGPL-3.0-or-later](COPYING) が適用されます。第三者のコンポーネントとモデルには各提供元の条件が適用されます。有償での提供やサポートによって、受領者のオープンソースライセンス上の権利が制限されることはありません。
+
+[Windows ビルド](docs/BUILD_WINDOWS_WINML.md) · [対応するソースコード](SOURCE-CODE.md) · [配布条件](LICENSES/COMBINED_DISTRIBUTION.md)

@@ -1,19 +1,27 @@
-Umi-OCR 3.0.0 错误排查手册
+Umi-OCR 3.2 · Windows 10 / 11 x64 使用与排错
 
-当前公开版本适用于 Windows 10/11 x64，共用 Python 3.13.16，界面使用 Qt 6 和 D3D11。
-公开下载为主程序和 CUDA 插件；CUDA 推理需要兼容的 NVIDIA 显卡与驱动。
-本次不支持 Windows 7，不应套用 Python 3.8 或 Qt 5 的旧修复方法。
+第一次安装
+完整解压本体，在可写目录中运行 Umi-OCR.exe。
+打开「新标签页 → 当前版本」，选择 PP-OCR → 下载安装，重启后即可粘贴图片。
+若 DirectML 设备不可用，可在「全局设置 → 插件管理」中选择 CPU。
+离线安装插件时，将对应版本的 release.json 与程序包放在同一目录，选择清单导入。
 
-当前版本下载：https://github.com/Dominic485649/UMI-OCR/releases/tag/v3.0.0
-CUDA 插件下载：https://github.com/Dominic485649/UMI-OCR_plugins/releases/tag/v3.0.0
-问题反馈：https://github.com/Dominic485649/UMI-OCR/issues
-QQ群【AWJ | Umi-OCR】：https://qm.qq.com/q/5XHoXCOU26
+文档解析
+PaddleOCR-VL 另需兼容的 NVIDIA 显卡与驱动、同版 _gpu.tar.xz 和模型。
+VL 1.8 的主 GGUF 与视觉投影要配套。版面检测选择 PP-DocLayoutV4-ONNX 目录。
+任务页未显示时可查看「配置解锁方法」。缺少 WebView2 时仍能读取 Markdown 源码。
+文字版 PDF 保留插图的选项在「文档解析」中。要搜索图中标注，解析前开启「识别插图中的文字」。
 
-启动或推理失败时，请先确认主程序与 CUDA 插件均为 3.x，并完整解压两层 tar.xz。
-不要混用本 fork 的 2.x CPU、CUDA 或 PaddleOCR-VL 插件。
-检查 Windows 与显卡驱动更新；缺少 VC 运行库时可安装微软官方 x64 运行库：
-https://aka.ms/vs/17/release/vc_redist.x64.exe
-仍有问题时，请在本 fork 的 Issues 中提供程序版本、插件版本和完整错误信息。
+遇到问题
+先核对本体、插件和模型版本，再检查驱动与运行库。备份设置及模型后再迁移。
+缺少 VC 运行库时可使用微软官方 x64 安装包 https://aka.ms/vs/17/release/vc_redist.x64.exe
+反馈请附上组件版本、报错原文和复现步骤，隐藏私人文档、路径与密钥。
+
+使用手册 https://github.com/Dominic485649/UMI-OCR/blob/main/docs/README.md
+下载本体 https://github.com/Dominic485649/UMI-OCR/releases
+插件与模型 https://github.com/Dominic485649/UMI-OCR_plugins
+问题反馈 https://github.com/Dominic485649/UMI-OCR/issues
+QQ群【AWJ | Umi-OCR】 https://qm.qq.com/q/5XHoXCOU26
 
 以下是上游项目保留的历史排障记录，仅供对应旧版本参考。
 其中 OpenGL 软件 DLL、Win7 补丁、Python 3.8 和旧插件下载均不属于 3.0.0 的支持方案。
