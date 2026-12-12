@@ -3,7 +3,7 @@
 (() => {
     const root = document.getElementById("document");
     const notice = document.getElementById("notice");
-    let parts = [], configuration = {}, serial = 0;
+    let configuration = {}, serial = 0, transfer = "";
     const mathOptions = {trust: false, strict: "ignore", throwOnError: true, maxExpand: 256, maxSize: 16};
     const md = window.markdownit({html: true, linkify: true, breaks: false,
         highlight(code, language) {
@@ -69,7 +69,7 @@
             let value = configuration.assets[attribute.attrValue];
             if(!value) { try { value = configuration.assets[decodeURI(attribute.attrValue)]; } catch (_) {} }
             if(node.tagName !== "IMG" || !value) attribute.keepAttr = false;
-            else attribute.attrValue = configuration.images[value] || "";
+            else attribute.attrValue = "data:,umi-" + value;
         } else if(attribute.attrName === "href") {
             if(node.tagName !== "A" || !attribute.attrValue.startsWith("#")) attribute.keepAttr = false;
         }
@@ -108,24 +108,6 @@
             }
         }
     }
-    function segments(source) {
-        const result = []; let buffer = [], size = 0, fence = "", math = false, divs = 0;
-        for(const line of source.split("\n")) {
-            const marker = /^\s*(`{3,}|~{3,})/.exec(line);
-            if(marker) { if(!fence) fence = marker[1]; else if(marker[1][0] === fence[0] && marker[1].length >= fence.length) fence = ""; }
-            if(!fence) {
-                if(/^\s*(?:\$\$|\\\[)\s*$/.test(line)) math = !math;
-                if(/^\s*\\\]\s*$/.test(line)) math = false;
-                divs += (line.match(/<div\b/gi) || []).length - (line.match(/<\/div\s*>/gi) || []).length;
-            }
-            buffer.push(line); size += line.length + 1;
-            if(size >= 32768 && !line.trim() && !fence && !math && divs <= 0) {
-                result.push(buffer.join("\n")); buffer = []; size = 0;
-            }
-        }
-        if(buffer.length) result.push(buffer.join("\n"));
-        return result;
-    }
     function theme(presentation) {
         configuration.presentation = presentation || {};
         const p = configuration.presentation, style = document.documentElement.style;
@@ -137,60 +119,209 @@
         document.getElementById("highlight-light").disabled = !!p.dark;
         document.getElementById("highlight-dark").disabled = !p.dark;
     }
-    // Keep the first visible paragraph and the position within it across
-    // reflow. Titles and table groups can change during final reconstruction.
-    let bookmark = null;
+    // Unmounted sections retain only a height. Keep DOM, math, highlighting and
+    // raster work bounded even when the user drags the scrollbar across a book.
+    let sections = [], live = new Set(), wanted = [], bookmark = null, frame = 0, lastScroll = 0;
+    function firstVisible(y) {
+        let lo = 0, hi = sections.length;
+        while(lo < hi) {
+            const mid = (lo + hi) >>> 1;
+            if(sections[mid].getBoundingClientRect().bottom <= y) lo = mid + 1;
+            else hi = mid;
+        }
+        return Math.min(lo, sections.length - 1);
+    }
     function remember() {
-        if(!scrollY) { bookmark = null; return; }
-        for(const section of root.children) {
-            if(section.getBoundingClientRect().bottom <= 0) continue;
-            for(const [index, block] of Array.from(section.children).entries()) {
-                const box = block.getBoundingClientRect();
-                if(box.bottom <= 0 || !box.height) continue;
-                bookmark = {section, block, index, gap: Math.max(0, box.top),
-                            fraction: Math.max(0, -box.top / box.height)};
-                return;
-            }
+        bookmark = null;
+        if(!scrollY || !sections.length) return;
+        const section = sections[firstVisible(0)];
+        const rect = section.getBoundingClientRect();
+        bookmark = {section, top: rect.top, end: scrollY + innerHeight >= document.documentElement.scrollHeight - 2};
+        for(const block of section.children) {
+            const box = block.getBoundingClientRect();
+            if(box.bottom <= 0 || !box.height) continue;
+            Object.assign(bookmark, {block, gap: Math.max(0, box.top), fraction: Math.max(0, -box.top / box.height)});
+            break;
         }
     }
     function restore() {
-        if(!bookmark) return;
-        const {section, index, gap, fraction} = bookmark;
-        let block = bookmark.block;
-        if(!block.isConnected) {
-            const replacement = Array.from(root.children).find(el => el.partKey === section.partKey);
-            if(!replacement) { remember(); return; }
-            const candidates = Array.from(replacement.children);
-            const text = block.textContent;
-            block = candidates[index]?.textContent === text ? candidates[index] :
-                candidates.find(el => text && el.textContent === text) ||
-                candidates[Math.min(index, candidates.length-1)];
-            if(!block) { remember(); return; }
+        if(!bookmark || !bookmark.section.isConnected) return;
+        const {section, block, top, end, gap, fraction} = bookmark;
+        if(end) { window.scrollTo(0, document.documentElement.scrollHeight); return; }
+        let target = block;
+        if(block && !block.isConnected && section.children.length)
+            target = Array.from(section.children).find(el => el.textContent === block.textContent);
+        let delta = section.getBoundingClientRect().top - top;
+        if(target?.isConnected) {
+            const box = target.getBoundingClientRect();
+            delta = box.top + fraction * box.height - gap;
         }
-        const box = block.getBoundingClientRect();
-        window.scrollBy(0, box.top + fraction * box.height - gap);
-        remember();
+        if(Math.abs(delta) >= 1) window.scrollBy(0, delta);
     }
-    window.addEventListener("scroll", remember, {passive:true});
-    window.addEventListener("resize", restore);
-    new ResizeObserver(restore).observe(root);
+    function unmount(section) {
+        section.style.height = section.offsetHeight + "px";
+        section.replaceChildren();
+        live.delete(section);
+    }
+    function viewport() {
+        frame = 0;
+        lastScroll = scrollY;
+        if(!sections.length) return;
+        const first = firstVisible(0), last = firstVisible(innerHeight);
+        const from = Math.max(0, first - 1), to = Math.min(sections.length - 1, last + 1);
+        // Visible sections first, then one neighbour in each direction.
+        wanted = sections.slice(first, last + 1);
+        if(to > last) wanted.push(sections[to]);
+        if(from < first) wanted.push(sections[from]);
+        for(const section of live) {
+            if(section.index < from || section.index > to) unmount(section);
+        }
+    }
+    function schedule() {
+        if(!frame) frame = requestAnimationFrame(viewport);
+    }
+    window.addEventListener("scroll", () => { remember(); schedule(); }, {passive:true});
+    window.addEventListener("resize", () => { restore(); schedule(); });
+    new ResizeObserver(() => { restore(); schedule(); }).observe(root);
+
+    function blocked() {
+        notice.textContent = configuration.presentation.blocked || "";
+        notice.hidden = !notice.textContent;
+    }
+    function firstFrame() {
+        if(umiPreview.rendered) return;
+        umiPreview.rendered = true;
+        // The native view is initially parked outside the client area. Chromium can
+        // suspend animation frames there, so reveal it after the first layout.
+        root.getBoundingClientRect();
+        umiPreview.firstFrame = true;
+    }
+    function mount(section, part) {
+        if(!wanted.includes(section) || live.has(section)) return;
+        if(!bookmark?.block || bookmark.block.isConnected || bookmark.section !== section) remember();
+        try {
+            if(part.length > 262144) {
+                const hint = document.createElement("p"), pre = document.createElement("pre");
+                hint.className = "empty"; hint.textContent = configuration.presentation.longBlock || "";
+                pre.textContent = part; section.append(hint, pre);
+            } else {
+                const fragment = sanitize(md.render(part));
+                for(const img of fragment.querySelectorAll("img")) {
+                    const src = img.getAttribute("src");
+                    img.removeAttribute("src");
+                    if(src?.startsWith("data:,umi-")) img.assetKey = src.slice(10);
+                    else blocked();
+                }
+                section.append(fragment);
+                typeset(section);
+            }
+        } catch (_) {
+            const pre = document.createElement("pre");
+            pre.textContent = part; section.replaceChildren(pre);
+        }
+        section.style.height = "";
+        live.add(section);
+        restore();
+        remember();
+        schedule();
+        firstFrame();
+    }
+    function loadImage(key, data) {
+        if(!data) blocked();
+        for(const section of live) {
+            for(const img of section.querySelectorAll("img:not([src])")) {
+                if(img.assetKey !== key) continue;
+                if(data) {
+                    img.addEventListener("error", blocked, {once:true});
+                    img.src = data;
+                } else img.assetKey = null;
+            }
+        }
+    }
 
     window.umiPreview = {
-        ready: true, rendered: false, revision: 0,
-        resetScroll() { bookmark = null; window.scrollTo(0,0); },
-        clear() { serial++; parts = []; root.replaceChildren(); this.resetScroll(); notice.hidden = true; this.rendered = this.firstFrame = false; return true; },
-        begin(config) {
-            serial++; parts = []; this.rendered = this.firstFrame = false;
-            configuration = config;
-            configuration.assets = Object.assign(Object.create(null), config.assets);
-            configuration.images = Object.create(null);
-            this.revision = config.revision;
-            theme(config.presentation);
+        ready: true, rendered: false, firstFrame: false, revision: 0,
+        resetScroll() { bookmark = null; window.scrollTo(0,0); schedule(); },
+        clear() {
+            serial++; sections = []; live.clear(); wanted = []; transfer = "";
+            root.replaceChildren(); this.resetScroll(); notice.hidden = true;
+            this.rendered = this.firstFrame = false;
             return true;
         },
-        image(key, part) { configuration.images[key] = (configuration.images[key] || "") + part; return true; },
-        append(text) { parts.push(text); return true; },
+        begin(config, extend) {
+            if(scrollY !== lastScroll || !bookmark) remember();
+            else restore();
+            if(bookmark) bookmark.end = false; // Appending a new page must not jump to it.
+            transfer = "";
+            serial = this.revision = config.revision;
+            this.rendered = this.firstFrame = false;
+            const reuseImages = extend && Object.entries(configuration.assets || {}).every(
+                ([ref, key]) => Object.hasOwn(config.assets, ref) && config.assets[ref] === key);
+            configuration.assets = Object.assign(Object.create(null), config.assets);
+            notice.hidden = true;
+            notice.textContent = "";
+            const previous = new Map(sections.map(el => [el.partKey,el]));
+            const lineHeight = parseFloat(getComputedStyle(root).lineHeight) || 28;
+            const columns = Math.max(12, root.clientWidth / (lineHeight / 1.75));
+            const current = new Set();
+            sections = config.sections.map(([key, digest, length, lines, images], index) => {
+                let el = previous.get(key);
+                if(!el) {
+                    el = document.createElement("section");
+                    el.className = "document-section";
+                    el.partKey = key;
+                    const rows = Math.max(1, lines * 0.75, length / columns);
+                    el.style.height = Math.ceil(rows * lineHeight + images * 240) + "px";
+                } else if(live.has(el) && (el.digest !== digest || (!reuseImages && el.querySelector("img")))) {
+                    unmount(el);
+                }
+                if(reuseImages && live.has(el)) {
+                    for(const img of el.querySelectorAll("img")) {
+                        if(!img.assetKey) blocked();
+                        img.sampling = null;
+                    }
+                }
+                el.digest = digest;
+                el.index = index;
+                current.add(el);
+                return el;
+            });
+            for(const el of previous.values()) {
+                if(!current.has(el)) { live.delete(el); el.remove(); }
+            }
+            for(const el of sections)
+                if(root.children[el.index] !== el) root.insertBefore(el, root.children[el.index] || null);
+            restore();
+            viewport();
+            if(!sections.length || live.has(sections[firstVisible(0)])) firstFrame();
+        },
         theme,
+        reflow() { restore(); schedule(); },
+        nextRequest(allowImages) {
+            if(transfer) return "";
+            if(scrollY !== lastScroll) remember();
+            if(frame || scrollY !== lastScroll) { cancelAnimationFrame(frame); viewport(); }
+            for(const section of wanted) {
+                if(!live.has(section)) return JSON.stringify({kind:"section",revision:serial,index:section.index});
+            }
+            if(!allowImages) return "";
+            for(const section of wanted) {
+                for(const img of section.querySelectorAll("img:not([src])")) {
+                    if(img.assetKey) return JSON.stringify({kind:"image",revision:serial,key:img.assetKey});
+                }
+            }
+            if(sections.length <= 1 && !root.querySelector("img[src]")) return "sleep";
+            return this.nextTile();
+        },
+        receive([kind, job], part, last) {
+            if(job.revision !== serial) return;
+            transfer += part;
+            if(!last) return;
+            const value = transfer;
+            transfer = "";
+            if(kind === "section") mount(sections[job.index], value);
+            else if(kind === "image") loadImage(job.key, value);
+        },
         nextTile() {
             const images = root.querySelectorAll("img[src]");
             for(let i=0;i<images.length;i++){
@@ -201,13 +332,13 @@
                     img.sampling=null;
                     continue;
                 }
-                const key = img.assetKey ||= Object.keys(configuration.images).find(k => configuration.images[k]===img.getAttribute("src"));
+                const key = img.assetKey;
                 if(!key) continue;
                 const bounds=[Math.max(0,-box.left/box.width),Math.max(0,-box.top/box.height),
                     Math.min(1,(innerWidth-box.left)/box.width),Math.min(1,(innerHeight-box.top)/box.height)];
                 const size=[Math.max(1,Math.round((bounds[2]-bounds[0])*box.width*devicePixelRatio)),
                     Math.max(1,Math.round((bounds[3]-bounds[1])*box.height*devicePixelRatio))];
-                const request=JSON.stringify({i,key,bounds,size,serial});
+                const request=JSON.stringify({kind:"tile",revision:serial,i,key,bounds,size});
                 if(img.sampling===request) continue;
                 img.sampling=request;
                 return request;
@@ -215,8 +346,8 @@
             return "";
         },
         setTile(job,data) {
-            const img=root.querySelectorAll("img[src]")[job.i];
-            if(!img || job.serial!==serial || img.sampling!==JSON.stringify(job)) return;
+            const img=Array.from(root.querySelectorAll("img[src]")).find(el => el.sampling === JSON.stringify(job));
+            if(!img || job.revision!==serial) return;
             if(!img.overlay) {
                 const wrapper=document.createElement("span");
                 wrapper.className="figure-preview";
@@ -229,66 +360,6 @@
                 width:(r-x)*100+"%",height:(b-y)*100+"%",
                 backgroundImage:"url(data:image/png;base64,"+data+")"});
         },
-        finish(spans=[]) {
-            const source = parts.join(""); parts = []; const current = serial;
-            const chunks = [];
-            // Include any page separators and trailing text exactly once.
-            let start = 0;
-            for(const [page,,end] of (spans.length ? spans : [[0,0,source.length]])) {
-                const chunk = source.slice(start,end);
-                segments(chunk).forEach((part,i) => chunks.push([page + ":" + i, part]));
-                start = end;
-            }
-            if(start < source.length) chunks.push(["tail", source.slice(start)]);
-            const previous = new Map(Array.from(root.children, el => [el.partKey,el]));
-            const sections = [];
-            const assets = JSON.stringify(configuration.assets);
-            let index = 0;
-            const next = () => {
-                if(current !== serial) return;
-                while(index < chunks.length) {
-                    const [key,part] = chunks[index], old = previous.get(key);
-                    if(old?.sourceText !== part || (old.assetMap !== assets && old.querySelector("img"))) break;
-                    sections.push(old);
-                    index++;
-                }
-                if(index >= chunks.length) {
-                    remember();
-                    // Append new pages without detaching unchanged content.
-                    const keep = new Set(sections);
-                    for(const old of Array.from(root.children)) if(!keep.has(old)) old.remove();
-                    sections.forEach((el,i) => {
-                        if(root.children[i] !== el) root.insertBefore(el,root.children[i] || null);
-                    });
-                    if(!source.trim()) { const empty = document.createElement("p"); empty.className = "empty"; empty.textContent = configuration.presentation.empty || ""; root.append(empty); }
-                    const missing = configuration.deniedAssets || root.querySelector("img:not([src])");
-                    notice.textContent = missing ? configuration.presentation.blocked || "" : "";
-                    notice.hidden = !notice.textContent;
-                    restore();
-                    this.rendered = true;
-                    requestAnimationFrame(() => requestAnimationFrame(() => {
-                        if (current === serial) this.firstFrame = true;
-                    }));
-                    return;
-                }
-                const [key,part] = chunks[index++], section = document.createElement("section");
-                section.className = "document-section";
-                section.partKey = key;
-                section.sourceText = part;
-                section.assetMap = assets;
-                try {
-                    if(part.length > 262144) {
-                        const hint = document.createElement("p"), pre = document.createElement("pre");
-                        hint.className = "empty"; hint.textContent = configuration.presentation.longBlock || "";
-                        pre.textContent = part; section.append(hint, pre);
-                    } else { section.append(sanitize(md.render(part))); typeset(section); }
-                } catch (_) { const pre = document.createElement("pre"); pre.textContent = part; section.append(pre); }
-                sections.push(section);
-                setTimeout(next, 0);
-            };
-            next();
-            return true;
-        }
     };
     for (const type of ["dragover","drop","contextmenu"])
         document.addEventListener(type, event => event.preventDefault());

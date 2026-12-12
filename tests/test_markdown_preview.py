@@ -23,6 +23,7 @@ def main():
     work.mkdir(parents=True, exist_ok=False)
     os.chdir(work)
     os.environ["QML_DISABLE_DISK_CACHE"] = "1"
+    os.environ["WEBVIEW2_USER_DATA_FOLDER"] = str(work / "web-data")
     if os.environ.get("QTWEBENGINE_DISABLE_SANDBOX") or "--no-sandbox" in os.environ.get("QTWEBENGINE_CHROMIUM_FLAGS", ""):
         raise RuntimeError("验收不能关闭 Chromium 沙箱")
     module_root = data if args.packaged else ROOT / "UmiOCR-data"
@@ -30,7 +31,7 @@ def main():
     handles = [os.add_dll_directory(str(data / "site-packages/PySide6"))]
     from PySide6.QtCore import QObject, Qt, QUrl, Slot, QCoreApplication, QEvent, QResource, QFile, QIODevice
     from PySide6.QtGui import QColor, QGuiApplication
-    from PySide6.QtQml import qmlRegisterType
+    from PySide6.QtQml import QQmlComponent, qmlRegisterType
     from PySide6.QtQuick import QQuickView
     from PySide6.QtQuickControls2 import QQuickStyle
     from py_src.document.markdown_preview import initialize_preview, MarkdownPreviewConnector, _plain_file
@@ -47,9 +48,14 @@ def main():
     engine.addImportPath(str(data / "site-packages/PySide6/qml"))
     context = engine.rootContext()
     context.setContextProperty("theme", {**{key: QColor(value) for key, value in {
-        "bgColor": "#ffffff", "textColor": "#24292f", "subTextColor": "#57606a", "specialTextColor": "#0969da", "coverColor1": "#11000000", "coverColor2": "#22000000", "coverColor3": "#d0d7de", "coverColor4": "#55000000"}.items()}, "dataFontFamily": "Microsoft YaHei", "fontFamily": "Microsoft YaHei"})
-    context.setContextProperty("size_", {"text": 16, "smallText": 13, "spacing": 8, "smallSpacing": 4, "line": 22, "smallLine": 18, "btnRadius": 4})
-    context.setContextProperty("qmlapp", {"enabledEffect": False})
+        "bgColor": "#ffffff", "textColor": "#24292f", "subTextColor": "#57606a", "specialTextColor": "#0969da", "specialBgColor": "#eeeeee", "coverColor1": "#11000000", "coverColor2": "#22000000", "coverColor3": "#d0d7de", "coverColor4": "#55000000"}.items()}, "dataFontFamily": "Microsoft YaHei", "fontFamily": "Microsoft YaHei"})
+    context.setContextProperty("size_", {"text": 16, "smallText": 13, "spacing": 8, "smallSpacing": 4, "line": 22, "smallLine": 18, "btnRadius": 4, "panelRadius": 6})
+    class MainWindow(QObject):
+        @Slot(result=bool)
+        def getVisibility(self):
+            return view.isVisible()
+    main_window = MainWindow()
+    context.setContextProperty("qmlapp", {"enabledEffect": False, "mainWin": main_window})
     class Observer(QObject):
         value = None
         @Slot("QVariant")
@@ -69,7 +75,9 @@ def main():
     assert view.status() != QQuickView.Status.Error, view.errors()
     reader = view.rootObject()
     engine.globalObject().setProperty("reader", engine.newQObject(reader))
+    view.setPosition(-7000, -7000)
     view.show()
+    view.setPosition(-7000, -7000)
     def wait(predicate, timeout=30):
         deadline = time.monotonic() + timeout
         while not predicate():
@@ -130,6 +138,7 @@ print(value)
     reader.setProperty("resources", [{"path": str(asset), "uri": asset.as_uri()}, {"path": str(private), "uri": private.as_uri()}])
     reader.setProperty("text", source)
     wait(lambda: js("Boolean(window.umiPreview?.rendered && document.querySelector('h1'))"))
+    wait(lambda: js("document.querySelectorAll('img[src]').length === 2"))
     dom = js("JSON.stringify({heading:document.querySelector('h1')?.textContent, formulas:document.querySelectorAll('.katex').length, errors:document.querySelectorAll('.katex-error').length, table:document.querySelectorAll('table').length, code:document.querySelector('pre code')?.textContent, highlighted:document.querySelectorAll('pre .hljs-number').length, gutter:document.querySelector('.code-lines')?.textContent, unsafe:document.querySelectorAll('script:not([src]),iframe,[onclick],[onerror],a[href^=javascript]').length, images:[...document.querySelectorAll('img[src]')].map(i=>({src:i.src,width:i.naturalWidth})), injected:window.injected||0, notice:document.querySelector('#notice').textContent, text:document.querySelector('#document').textContent})")
     dom = json.loads(dom)
     assert dom["heading"] == "离线解析标题", dom
@@ -151,11 +160,36 @@ print(value)
     reader.setProperty("obscured", False)
     app.processEvents()
     assert browser.isVisible()
+    # Check native ownership and stacking while WebView2 stays visible.
+    popup_url = qml_url.resolved(QUrl("../Popup_/MessageSimple.qml"))
+    component = QQmlComponent(engine, popup_url)
+    wait(lambda: not component.isLoading())
+    assert component.isReady(), component.errorString()
+    popup = component.create()
+    popup.setParentItem(reader)
+    popup.setParent(reader)
+    popup.show("导出完成", "示例目录/报告.layered.pdf", "onlyInside")
+    toast = next(w for w in app.allWindows() if w.objectName() == "internalNotification")
+    wait(lambda: toast.isVisible() and toast.width() > 0)
+    assert toast.transientParent() == view and browser.isVisible()
+    assert toast.flags() & Qt.WindowDoesNotAcceptFocus
+    if os.name == "nt":
+        import ctypes
+        import ctypes.wintypes as wt
+        get_window = ctypes.windll.user32.GetWindow
+        get_window.argtypes, get_window.restype = [wt.HWND, wt.UINT], wt.HWND
+        hwnd = int(toast.winId())
+        assert get_window(hwnd, 4) == int(view.winId())  # GW_OWNER
+        while hwnd and hwnd != int(view.winId()):
+            hwnd = get_window(hwnd, 2)  # GW_HWNDNEXT
+        assert hwnd == int(view.winId()), "notification must stack above the native browser host"
+    wait(lambda: not toast.isVisible(), 8)
+    assert browser.isVisible()
     rejected = False
     try: _plain_file(private, work / "temp_doc")
     except ValueError: rejected = True
     assert rejected
-    checks = ["真实 WebView2 渲染标题、HTML 图片、表格、代码高亮／行号、行内与块级公式，非法公式局部报错",
+    checks = ["内部通知窗口位于原生 WebView2 上方、不抢焦点、自动消失", "真实 WebView2 渲染标题、HTML 图片、表格、代码高亮／行号、行内与块级公式，非法公式局部报错",
               "识别脚本、事件、iframe、javascript 链接和外部／未授权图片被阻止，原始 Markdown 未改变",
               "不关闭沙箱，不对页面暴露 Python bridge"]
     # 实际按钮驱动 WebView2 缩放，而非临时修改 DOM 样式。
@@ -185,7 +219,7 @@ print(value)
     other.unlink()
     reader.setProperty("text",f"![deleted]({other.as_uri()})")
     wait(lambda: js("!!document.querySelector('img[alt=deleted]') || document.body.innerText.includes('deleted')"))
-    assert js("!document.querySelector('img[src]') && document.querySelector('#notice').textContent.includes('缺失')")
+    wait(lambda: js("!document.querySelector('img[src]') && document.querySelector('#notice').textContent.includes('缺失')"))
     reader.setProperty("resources",[])
     checks.append("跨页同名图片按各自 URI 渲染，歧义和缺失资源阻止显示并提示")
     # 主题更新不替换文档，也不改原始内容。
@@ -196,7 +230,14 @@ print(value)
     long_source = ("普通段落内容。" * 100 + "\n\n") * 1200 + "\n\n# 长文尾部"
     assert len(long_source.encode("utf-8")) > 2 * 1024 * 1024
     reader.setProperty("text", long_source)
-    wait(lambda: js("Boolean(window.umiPreview?.rendered && document.querySelector('#document')?.textContent.trim().endsWith('长文尾部'))"), 90)
+    wait(lambda: js("document.body.innerText.includes('普通段落内容')"))
+    assert js("document.querySelectorAll('section').length > 100 && document.querySelectorAll('section:not(:empty)').length <= 3")
+    assert not js("document.body.innerText.includes('长文尾部')")
+    js("window.scrollTo(0, document.documentElement.scrollHeight); true")
+    wait(lambda: js("document.body.innerText.includes('长文尾部')"))
+    assert js("document.querySelector('section').childElementCount === 0")
+    js("window.scrollTo(0,0); true")
+    wait(lambda: js("document.body.innerText.includes('普通段落内容') && !document.body.innerText.includes('长文尾部')"))
     assert reader.property("text") == long_source
     # Insert a paragraph above the current one while the viewport changes.
     paragraphs = "\n\n".join(f"段落 {i}。" + "正文。" * 20 for i in range(80))
@@ -211,7 +252,7 @@ print(value)
     js("window.scrollTo(0,document.body.scrollHeight); true")
     engine.evaluate("reader.resetScroll()")
     wait(lambda: js("window.scrollY === 0"))
-    checks.append("浅深主题切换、超过 2 MiB 文档分段传输／渲染与滚动复位通过")
+    checks.append("浅深主题切换、超过 2 MiB 文档按可视区加载、跳页、回收、滚动复位通过")
     def resource_bytes(relative):
         resource = QFile(":/qt_res/" + relative)
         if not resource.exists(): resource.setFileName(str(module_root / "qt_res" / relative))

@@ -88,11 +88,6 @@ Configs {
                     "toolTip": qsTr("为每张图片单独生成 Markdown 文件"),
                     "default": false,
                 },
-                "csv": {
-                    "title": qsTr("csv 表格文件(Excel)"),
-                    "toolTip": qsTr("将图片信息和识别内容写入csv表格文件。可用Excel打开，另存为xlsx格式。"),
-                    "default": false,
-                },
                 "jsonl": {
                     "title": qsTr("jsonl 原始信息"),
                     "toolTip": qsTr("每行为一条json数据，便于第三方程序读取操作"),

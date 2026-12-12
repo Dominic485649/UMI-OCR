@@ -470,7 +470,7 @@ def test_reocr_only_one_doc_unique_all_outputs_and_failure_keeps_previous():
         w.complete(1)
         w.done()
         old_artifacts = w.page.getArtifacts(a["path"])
-        assert len(old_artifacts) == 4 and all(item["saved"] and item["openable"] for item in old_artifacts)
+        assert len(old_artifacts) == 3 and all(item["saved"] and item["openable"] for item in old_artifacts)
         old_bytes = {item["path"]: Path(item["path"]).read_bytes() for item in old_artifacts}
         result = w.page.reOCR(a["path"], w.argd)
         assert result["ok"] and not w.page.reOCR(a["path"], w.argd)["ok"]
@@ -489,9 +489,9 @@ def test_reocr_only_one_doc_unique_all_outputs_and_failure_keeps_previous():
         assert all(Path(path).read_bytes() == value for path, value in old_bytes.items())
         assert w.manager.paths() == ["A.pdf", "B.pdf", "A.pdf", "A.pdf"]
         choice = w.page.openArtifact(a["path"])
-        assert not choice["ok"] and len(choice["artifacts"]) == 4
-        selected = w.page.openArtifact(a["path"], "csv")
-        assert selected["ok"] and selected["path"].endswith(".csv")
+        assert not choice["ok"] and len(choice["artifacts"]) == 3
+        selected = w.page.openArtifact(a["path"], "jsonl")
+        assert selected["ok"] and selected["path"].endswith(".jsonl")
         assert w.page.getOriginal(a["path"])["exists"]
 
 
@@ -714,7 +714,7 @@ def test_real_document_mission_text_only_and_both_pdf_artifacts():
         settings = {"mission.dirType": "specify", "mission.dir": str(root),
                     "mission.datetimeFormat": "%Y%m%d-%H%M", "mission.fileNameFormat": "%name%range",
                     "mission.ignoreBlank": False, "mission.filesType.txt": True,
-                    "mission.filesType.csv": True, "mission.filesType.pdfLayered": True,
+                    "mission.filesType.jsonl": True, "mission.filesType.pdfLayered": True,
                     "mission.filesType.pdfOneLayer": True, "doc.extractionMode": "textOnly"}
         try:
             page.msnDocs([metadata], settings)

@@ -209,7 +209,7 @@ class _DocUnit:
         self,
         base_url,  # 下载基础url
         file_types=["pdfLayered"],  # 输出文件类型，可选：
-        # md, txt/txtPlain（Markdown .md.txt 兼容别名）, jsonl, csv, pdfLayered, pdfOneLayer
+        # md, txt/txtPlain（Markdown .md.txt 兼容别名）, jsonl, pdfLayered, pdfOneLayer
         ignore_blank=True,  # 忽略空白页数
     ):
         if not self.is_done:
@@ -221,6 +221,12 @@ class _DocUnit:
                 "code": 202,
                 "data": tr('参数类型错误： file_types={file_types} , ignore_blank={ignore_blank}', file_types=file_types, ignore_blank=ignore_blank),
             }
+
+        # 拒绝已退役或无效的格式时，保留上次下载的文件。
+        try:
+            factories = output_factories(file_types, compatibility=True)
+        except (KeyError, TypeError) as e:
+            return {"code": 203, "data": tr('初始化输出器失败。{e}', e=e)}
 
         # 删除旧的文件
         for filename in os.listdir(self.dir_path):
@@ -245,7 +251,7 @@ class _DocUnit:
         # 创建输出器
         output = []
         try:
-            for _key, factory in output_factories(file_types, compatibility=True):
+            for _key, factory in factories:
                 output.append(factory(outputArgd))
         except Exception as e:
             return {"code": 203, "data": tr('初始化输出器失败。{e}', e=e)}
@@ -571,7 +577,7 @@ def init(UmiWeb):
             return {"code": 104, "data": tr('is_data、is_unread 必须为布尔值，format 必须为 dict 或 text。')}
         return doc_unit.get_result(is_data, format, is_unread)
 
-    '\n    获取文件，方法：POST\n    json参数：\n    "id"="",  # 任务ID\n    "file_types"=["pdfLayered"],  # 输出文件类型，可选：\n    # ["md", "txt", "txtPlain", "jsonl", "csv", "pdfLayered", "pdfOneLayer"]\n    "ignore_blank"=True,  # 忽略空白页数\n\n    返回值： {}\n    '
+    '\n    获取文件，方法：POST\n    json参数：\n    "id"="",  # 任务ID\n    "file_types"=["pdfLayered"],  # 输出文件类型，可选：\n    # ["md", "txt", "txtPlain", "jsonl", "pdfLayered", "pdfOneLayer"]\n    "ignore_blank"=True,  # 忽略空白页数\n\n    返回值： {}\n    '
 
     @UmiWeb.route("/api/doc/download", method="POST")
     def _download_build():

@@ -41,7 +41,7 @@ class BatchDOC(BatchPage):
         name = name.replace("%name", os.path.splitext(os.path.basename(path))[0])
         if not utils.allowedFileName(name):
             raise ValueError(f"输出文件名【{name}】含有不允许的字符。")
-        # 所有格式共享完整 attempt UUID，包含首轮，禁止覆盖旧尝试的 Markdown/CSV。
+        # 所有格式共享完整 attempt UUID，包含首轮，禁止覆盖旧尝试的导出文件。
         if attempt_id:
             name += "." + attempt_id
         output_argd = {

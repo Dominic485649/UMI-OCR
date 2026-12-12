@@ -101,7 +101,6 @@ download_options = {
         "txt",
         "txtPlain",
         "jsonl",
-        "csv",
         "pdfLayered",
         "pdfOneLayer",
     ],

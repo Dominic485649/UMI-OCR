@@ -3,7 +3,6 @@ from .output_txt_plain import OutputTxtPlain
 from .output_txt_individual import OutputTxtIndividual
 from .output_md import OutputMD, OutputMDIndividual
 from .output_jsonl import OutputJsonl
-from .output_csv import OutputCsv
 from .output_pdf_layered import OutputPdfLayered
 from .output_pdf_one_layer import OutputPdfOneLayer
 
@@ -24,7 +23,6 @@ Output = {
     "md": OutputMD,
     "mdIndividual": OutputMDIndividual,
     "jsonl": OutputJsonl,
-    "csv": OutputCsv,
     # PDF输出器，需要额外的参数 "originPath" 原始文件路径
     "pdfLayered": OutputPdfLayered,
     "pdfOneLayer": OutputPdfOneLayer,
@@ -48,4 +46,4 @@ def output_factories(formats, *, compatibility=False, registry=None):
 def ui_output_factories(options, *, registry=None):
     prefix = "mission.filesType."
     return output_factories((key[len(prefix):] for key, enabled in options.items()
-                             if key.startswith(prefix) and enabled), registry=registry)
+                             if key.startswith(prefix) and key != prefix + "csv" and enabled), registry=registry)

@@ -4,13 +4,12 @@
 // ==================================================
 
 import QtQuick 2.15
-import QtQuick.Controls 2.15
-import Qt5Compat.GraphicalEffects // 阴影
 import QtQuick.Window 2.15
 
 import "../Widgets"
 
 Item {
+    id: notifications
     // ========================= 【对外接口】 =========================
 
     function show(title, msg, showType) {
@@ -42,64 +41,60 @@ Item {
 
     // ========================= 【内部模式】 =========================
 
-    Popup {
+    // WebView2 有独立的原生子窗口。通知也要使用窗口，随主窗移动，不抢焦点。
+    Window {
         id: notificationPopup
+        objectName: "internalNotification"
+        transientParent: notifications.Window.window
+        flags: Qt.Tool | Qt.FramelessWindowHint | Qt.WindowDoesNotAcceptFocus | Qt.NoDropShadowWindowHint
+        color: "transparent"
+        width: nscPopup.width + nscPopup.shadowWidth
+        height: nscPopup.height + nscPopup.shadowWidth
+        x: transientParent ? transientParent.x + Math.round((transientParent.width - width) / 2) : 0
+        y: transientParent ? transientParent.y + transientParent.height - height - Math.round(nscPopup.height / 2) : 0
+        onTransientParentChanged: if(!notificationPopup.transientParent) visible = false
+        Connections {
+            target: notificationPopup.transientParent
+            function onVisibilityChanged() {
+                if(!target || !target.visible || target.visibility === Window.Minimized) notificationPopup.visible = false
+            }
+        }
 
-        // 显示通知弹窗
-        function show(title, msg, time=3000) {
-            if(opened) { // 已打开，则先关闭
-                close()
-            }
-            nscPopup.show(title, msg, time) // 传入信息
-            open() // 开始
-            if(!qmlapp.enabledEffect) { // 无动画时，瞬间出现
-                nscPopup.y = showY
-            }
+        function show(title, msg, time) {
+            fadeOut.stop()
+            nscPopup.show(title, msg, time)
+            opacity = 1
+            visible = true
+            raise()
+            if(qmlapp.enabledEffect) fadeIn.restart()
         }
-        // 隐藏通知弹窗
-        function hide() {
-            close()
+        function dismiss() {
+            fadeIn.stop()
+            if(qmlapp.enabledEffect) fadeOut.restart()
+            else visible = false
         }
-        // 属性
-        padding: 0
-        property real showY: -nscPopup.height*1.5
-        modal: false // 非模态层（不阻挡下方）
-        parent: Overlay.overlay
-        x: Math.round((parent.width - width) / 2)
-        y: Math.round((parent.height - height))
-        closePolicy: Popup.NoAutoClose // 不被系统关闭
-        // 组件
         MessageSimpleComp {
             id: nscPopup
-            onHided: notificationPopup.hide // 关闭事件
-            anchors.horizontalCenter: parent.horizontalCenter
-            y: notificationPopup.showY
+            width: Math.min(size_.line * 20, Math.max(size_.line * 6,
+                (notificationPopup.transientParent ? notificationPopup.transientParent.width : size_.line * 20) - size_.spacing * 2))
+            anchors.centerIn: parent
+            onHided: notificationPopup.dismiss
         }
-        // 进入动画
-        enter: qmlapp.enabledEffect ? enterAnimePop : null
-        Transition {
-            id: enterAnimePop
-            NumberAnimation { 
-                target: nscPopup
-                property: "y"
-                duration: 200
-                from: 0
-                to: notificationPopup.showY
-                easing.type: Easing.OutCubic
-            }
+        NumberAnimation {
+            id: fadeIn
+            target: notificationPopup
+            property: "opacity"
+            duration: 150
+            from: 0
+            to: 1
         }
-        // 关闭动画
-        exit: qmlapp.enabledEffect ? exitAnimePop : null
-        Transition {
-            id: exitAnimePop
-            NumberAnimation { 
-                target: nscPopup
-                property: "y"
-                duration: 200
-                from: notificationPopup.showY
-                to: 0
-                easing.type: Easing.InCubic
-            }
+        NumberAnimation {
+            id: fadeOut
+            target: notificationPopup
+            property: "opacity"
+            duration: 150
+            to: 0
+            onFinished: notificationPopup.visible = false
         }
     }
 

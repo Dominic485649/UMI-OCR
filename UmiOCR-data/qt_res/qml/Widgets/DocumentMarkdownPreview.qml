@@ -29,33 +29,68 @@ Rectangle {
         longBlock: qsTr("此段内容较长，按源码显示以保持预览响应。")
     })
 
+    onWidthChanged: {
+        if(ready && browserLoader.item) browserLoader.item.runJavaScript("umiPreview.reflow()")
+    }
     function resetScroll() {
         if(refreshTimer.running) painted = false
         if(ready && browserLoader.item) browserLoader.item.runJavaScript("umiPreview.resetScroll()")
     }
-    function refresh() { revision++; reveal.stop(); refreshTimer.restart() }
+    property bool dirty: true
+    property string request: ""
+    function refresh() {
+        revision++
+        dirty = true
+        reveal.stop()
+        pump.stop()
+        refreshTimer.restart()
+    }
     function renderDocument() {
-        if(!ready || !browserLoader.item) return
-        const ticket = ++revision
-        const controller = browserLoader.item.controller
-        const prepared = controller.prepare(text, resources, presentation)
-        errorText = prepared.error ? qsTr("文档超过 16 MiB 预览预算，请查看 Markdown 源码或导出文件。") : ""
-        if(prepared.error) {
-            browserLoader.item.runJavaScript("umiPreview.clear()")
-            return
-        }
-        function append(index) {
-            if(ticket !== revision || !ready || !browserLoader.item) return
-            const script = index < prepared.chunks ? controller.chunkScript(index)
-                         : "umiPreview.finish(" + JSON.stringify(reader.pageSpans || []) + ")"
-            browserLoader.item.runJavaScript(script, () => {
-                if(ticket !== revision || !ready) return
-                if(index < prepared.chunks) Qt.callLater(() => append(index + 1))
-                else reveal.restart()
+        if(!ready || !browserLoader.item || !visible || empty || !dirty) return
+        refreshTimer.stop()
+        dirty = false
+        errorText = ""
+        request = ""
+        browserLoader.item.controller.prepare(text, resources, reader.pageSpans || [])
+        pump.interval = 1
+        pump.restart()
+    }
+    // One WebView call in flight. Prioritize new visible text over a pending raster tile.
+    Timer {
+        id: pump
+        onTriggered: {
+            const web = reader.browser, ticket = reader.revision
+            if(!web || !web.controller || !reader.ready || !reader.visible || reader.obscured || reader.dirty) return
+            let script = web.controller.nextScript(reader.request)
+            reader.request = ""
+            if(script === "pending") { interval = 12; restart(); return }
+            if(script === "size") {
+                reader.errorText = qsTr("文档超过 16 MiB 预览预算，请查看 Markdown 源码或导出文件。")
+                web.runJavaScript("umiPreview.clear()")
+                return
+            }
+            const busy = script === "busy"
+            if(busy) script = ""
+            if(script.startsWith("umiPreview.begin(")) {
+                script = "umiPreview.theme(" + JSON.stringify(reader.presentation) + ");" + script
+                reveal.restart()
+            }
+            web.runJavaScript(script + ";umiPreview.nextRequest(" + !busy + ")", job => {
+                if(ticket !== reader.revision || !reader.ready || web !== reader.browser) return
+                if(job === "sleep") return
+                reader.request = job || ""
+                pump.interval = job || script || busy ? 1 : 48
+                if(reader.visible && !reader.obscured) pump.restart()
             })
         }
-        browserLoader.item.runJavaScript(prepared.begin, () => append(0))
     }
+    function resume() {
+        if(!visible || !ready || obscured) return
+        if(dirty) refreshTimer.restart()
+        else if(!errorText) pump.restart()
+    }
+    onVisibleChanged: resume()
+    onObscuredChanged: resume()
     onTextChanged: refresh()
     onResourcesChanged: refresh()
     onPresentationChanged: {
@@ -89,8 +124,8 @@ Rectangle {
         anchors.fill: parent
         anchors.topMargin: zoomControls.height + size_.spacing / 2
         // 逻辑测试、未显示页签和未入窗口的组件不创建 Chromium 页面。
-        active: !reader.empty && environment.available && (reader.visible || reader.visited) && reader.Window.window !== null
-        onActiveChanged: if(!active) { reader.ready = reader.painted = false; reader.revision++ }
+        active: !reader.empty && !!environment && environment.available && (reader.visible || reader.visited) && reader.Window.window !== null
+        onActiveChanged: if(!active) { reader.ready = reader.painted = false; reader.dirty = true; reader.revision++; pump.stop() }
         sourceComponent: WebView {
             id: web
             objectName: "markdownWebView"
@@ -131,26 +166,12 @@ Rectangle {
             })
         }
     }
-    Timer {
-        repeat: true
-        interval: 150
-        running: reader.visible && reader.painted && !reader.obscured && reader.ready && reader.resources.length > 0
-        onTriggered: {
-            const web = reader.browser, ticket = reader.revision
-            const script = web.controller.tileScript()
-            if(script === "pending") return
-            if(script) web.runJavaScript(script)
-            web.runJavaScript("umiPreview.nextTile()", job => {
-                if(job && ticket === reader.revision && reader.ready) web.controller.requestTile(job)
-            })
-        }
-    }
     function loadError() {
         reader.errorText = qsTr("请安装或修复 Microsoft Edge WebView2 Runtime。仍可查看源码或导出文件。")
     }
     Timer {
         interval: 12000
-        running: browserLoader.active && !reader.painted && !reader.obscured && !reader.errorText
+        running: browserLoader.active && reader.visible && !reader.painted && !reader.obscured && !reader.errorText
         onTriggered: reader.loadError()
     }
     function updateZoom() {

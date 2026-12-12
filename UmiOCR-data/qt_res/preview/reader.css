@@ -51,3 +51,8 @@ pre > code { padding: 0 !important; background: transparent !important; white-sp
 .figure-preview { position:relative; display:inline-block; max-width:100%; vertical-align:middle; }
 .figure-preview img { display:block; }
 .figure-preview span { position:absolute; pointer-events:none; background:var(--paper) center / 100% 100% no-repeat; }
+
+/* The preview preserves the reading position itself during measurement and eviction. */
+html { overflow-anchor: none; }
+.document-section { display: flow-root; }
+.document-section > :last-child { margin-bottom: .8em; }
