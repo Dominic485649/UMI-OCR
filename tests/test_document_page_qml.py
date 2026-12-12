@@ -469,7 +469,8 @@ def run(runtime, plugin, output, *, native=False):
         evaluate('page.startParse(); page.setCurrentPage(3)')
         final = {"code": 100, "text": "最终整篇", "markdown": "# 最终", "data": {"pages": [{**record, "text": "最终第二页"}], "assets": []}, "metadata": {"pageCount": 1}}
         page.onMissionGet("mission-1", "A.pdf", final)
-        assert evaluate('page.currentPage').toInt() == 3
+        # A successful range with no page 3 opens the first returned page.
+        assert evaluate('page.currentPage').toInt() == 2
         assert evaluate('page.pageCount').toInt() == 3
         evaluate('page.wholeDocument=true')
         assert evaluate('page.resultText(0)').toString() == "# 最终"
@@ -506,7 +507,7 @@ def run(runtime, plugin, output, *, native=False):
         assert evaluate('page.configsComp.getValue("document.output")').toInt() == 777
         assert evaluate('page.runPaths.length + page.finishedPaths.length + page.pageProgress').toNumber() == 0
         checkpoint()
-        checks.append("最终重组结果替换临时结果但不改源页数/浏览页，整篇结构块跳转对应页面，清空不重置参数")
+        checks.append("最终结果保留原文档页数，当前页不在所选范围时显示首个结果页，整篇结构块跳转对应页面，清空不重置参数")
 
         geometry = {"geometry.pdf": {"code": 100, "data": {"pages": [{"page": 1, "width": 1200, "height": 800,
             "blocks": [{"id": "geometry", "bbox": [[100, 80], [500, 80], [500, 240], [100, 240]]}]}]}}}

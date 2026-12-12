@@ -1,4 +1,4 @@
-# Umi-OCR 3.2.2 · Windows x64
+# Umi-OCR 3.2.3 · Windows x64
 
 把本体解压到空目录并运行 Umi-OCR.exe。在首页“当前版本”选择插件下载安装，也可逐项检查更新。请在安装前导出结果，安装完成会重启。富文本预览需要系统 WebView2。
 
@@ -84,7 +84,7 @@
 
 - **图片 OCR**：粘贴、拖入或批量导入 JPEG、PNG、WebP、AVIF、JXL、JXR/WDP/HDP、BMP、TIFF；支持忽略区域、排版后处理和四点多边形预览。
 - **文档 OCR**：处理 PDF 等文档，提取原有文字或执行 OCR，输出可搜索 PDF。
-- **结果**：默认 Markdown，支持结构化 JSON、CSV 和适用的 PDF 输出；旧 TXT 设置兼容迁移。
+- **结果**：默认 Markdown，支持结构化 JSON 和适用的 PDF 输出；旧 TXT 设置兼容迁移。
 - **模型设置**：统一选择后端、CPU／DirectML 设备、预热和自动清理；任务运行时的模型切换安全延后生效。
 - **界面**：多语言、浅/深色与跟随系统、字体缩放、标签页、快捷键和托盘。
 - **外部调用**：[命令行](docs/README_CLI.md)、[HTTP API](docs/http/README.md)。

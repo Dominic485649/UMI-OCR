@@ -133,7 +133,7 @@ def worker(args):
                     raise RuntimeError(f"测试副本存在非空闲后续系统动作：{action!r}")
                 for key in values:
                     if key.startswith("mission.filesType."):
-                        enabled = key.lower().endswith((".txt", ".csv"))
+                        enabled = key.lower().endswith((".md", ".jsonl"))
                         evaluate("qmlapp.tab.openTabPageByKey('BatchDOC').configsComp.setValue("
                                  + json.dumps(key) + "," + json.dumps(enabled) + ",true)")
                 import importlib

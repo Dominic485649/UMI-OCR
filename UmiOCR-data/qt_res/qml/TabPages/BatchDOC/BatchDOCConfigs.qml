@@ -116,11 +116,6 @@ Configs {
                     "toolTip": qsTr("保存识别内容及原始页信息，保留公式与代码的 Markdown 标记"),
                     "default": true,
                 },
-                "csv": {
-                    "title": qsTr("csv 表格文件(Excel)"),
-                    "toolTip": qsTr("将页数信息和识别内容写入csv表格文件。可用Excel打开，另存为xlsx格式。"),
-                    "default": false,
-                },
                 "jsonl": {
                     "title": qsTr("jsonl 原始信息"),
                     "toolTip": qsTr("每行为一条json数据，便于第三方程序读取操作"),

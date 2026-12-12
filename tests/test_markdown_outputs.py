@@ -52,6 +52,7 @@ def main():
     assert [key for key, _ in output_factories(["txt", "txtPlain", "md", "txtIndividual", "mdIndividual"])] == ["md", "mdIndividual"]
     assert [key for key, _ in output_factories(["txt", "txtPlain", "md"], compatibility=True)] == ["txt", "md"]
     assert [key for key, _ in ui_output_factories({"mission.filesType.txt": True, "mission.filesType.md": True})] == ["md"]
+    assert ui_output_factories({"mission.filesType.csv": True}) == []
     pdf_result = dict(result, path=str(work / "input.pdf"), fileName="page 1")
     from py_src.ocr.output.output_md import markdown_record
     assert "![" not in markdown_record(pdf_result, str(work / "document.md"))
@@ -73,6 +74,9 @@ def main():
     unit.results = {0: dict(result, path=str(original), fileName="1")}
     downloads = unit.get_files("http://localhost", ["txt", "txtPlain", "md"])
     assert downloads["code"] == 100, downloads
+    for formats in (["csv"], ["md", "csv"]):
+        assert unit.get_files("http://localhost", formats)["code"] == 203
+        assert (legacy / downloads["name"]).is_file() and not list(legacy.glob("*.csv"))
     import zipfile
     with zipfile.ZipFile(legacy / downloads["name"]) as archive:
         assert sorted(archive.namelist()) == ["[OCR]_input.md", "[OCR]_input.md.txt"]
@@ -143,7 +147,7 @@ Item {
             assert evaluate('testRoot.config.getValue("mission.filesType.md")').toBool() == enabled, (kind, enabled, settings.values, settings.writes, evaluate('JSON.stringify(testRoot.config.configDict)').toString(), messages)
             if kind == "BatchOCR":
                 assert evaluate('testRoot.config.getValue("mission.filesType.mdIndividual")').toBool() == enabled
-            assert evaluate('testRoot.config.getValue("mission.filesType.csv")').toBool()
+            assert "mission.filesType.csv" not in schema
             # 用户后来取消 MD，旧 TXT=true 也不能再次开启它。
             evaluate('testRoot.config.setValue("mission.filesType.md", false, true); testRoot.config.flushCache(); testRoot.config.settingsReload()')
             assert not evaluate('testRoot.config.getValue("mission.filesType.md")').toBool()
