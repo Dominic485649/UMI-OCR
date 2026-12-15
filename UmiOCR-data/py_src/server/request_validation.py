@@ -44,7 +44,7 @@ def validate_options(values, definitions):
         elif kind == "var" or isinstance(default, (list, dict)):
             if default is not None and not isinstance(value, type(default)):
                 raise InvalidOptions(tr('{key} 的容器类型无效。', key=key))
-            if isinstance(value, (list, dict)) and len(value) > 1024:
+            if isinstance(value, (list, dict)) and len(value) > 1024 and key != "pageList":
                 raise InvalidOptions(tr('{key} 的条目过多。', key=key))
         elif isinstance(default, str) or kind in {"text", "file", ""}:
             if not isinstance(value, str) or len(value) > 4096:
@@ -69,11 +69,11 @@ def validate_visual_budget(backend_id, config, output_tokens):
         raise InvalidOptions(tr('视觉输入、输出和提示词超过单槽上下文预算，请增大上下文或降低输出上限。'))
 
 
-def validate_page_range(value):
+def validate_page_range(value, max_pages=2000):
     if value is None:
         return None
     if (not isinstance(value, list) or len(value) != 2
             or any(type(item) is not int for item in value)
-            or value[0] < 1 or value[1] < value[0] or value[1] - value[0] >= 500):
-        raise InvalidOptions(tr('pageRange 必须是有效的正整数页范围，且一次不超过 500 页。'))
+            or value[0] < 1 or value[1] < value[0] or value[1] - value[0] >= max_pages):
+        raise InvalidOptions(tr('pageRange 必须是有效的正整数页范围，且一次不超过 {pages} 页。', pages=max_pages))
     return list(value)

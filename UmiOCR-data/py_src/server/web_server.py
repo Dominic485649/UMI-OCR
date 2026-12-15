@@ -12,7 +12,7 @@ from urllib.parse import urlsplit
 
 from PySide6.QtCore import QThreadPool, QRunnable
 from PySide6.QtQml import QJSValue
-from wsgiref.simple_server import make_server, WSGIServer
+from wsgiref.simple_server import make_server, WSGIServer, WSGIRequestHandler
 
 from umi_log import logger
 from ..utils import pre_configs
@@ -34,12 +34,19 @@ Host = "127.0.0.1"  # 由qml设置
 # 允许跨域
 @UmiWeb.hook("before_request")
 def _limit_request_body():
+    if request.path in ("/api/document/upload", "/api/doc/upload") and request.method == "POST":
+        from .document_limits import parse_upload
+        parse_upload(request)
+        return
     if request.content_length > MAX_REQUEST_SIZE:
         raise HTTPResponse("Request body exceeds the 100 MB limit.", status=413)
 
 
 @UmiWeb.hook("after_request")
 def _validate_after():
+    uploaded = request.environ.pop("umi.upload", None)
+    if uploaded is not None:
+        uploaded.close()
     response.headers["Access-Control-Allow-Origin"] = "*"
     response.headers["Access-Control-Allow-Headers"] = "*"
     response.headers["Access-Control-Allow-Methods"] = "GET, POST, PUT, OPTIONS"
@@ -124,6 +131,15 @@ QmlCallback = None  # qml回调函数
 class _WSGIRefServer(ServerAdapter):
     # https://stackoverflow.com/questions/11282218/bottle-web-framework-how-to-stop
 
+    class RequestHandler(WSGIRequestHandler):
+        def log_request(self, code="-", size="-"):
+            write = logger.error if str(code).startswith(("4", "5")) else logger.debug
+            write("HTTP %s %s status=%s bytes=%s", getattr(self, "command", "?"),
+                  getattr(self, "path", "").split("?", 1)[0], code, size)
+
+        def log_error(self, format, *args):
+            logger.error("HTTP " + format, *args)
+
     class CustomWSGIServer(ThreadingMixIn, WSGIServer):
         # 同步 OCR 等待不能阻塞其他任务的状态查询/取消；连接数仍有硬上限。
         daemon_threads = True
@@ -186,6 +202,7 @@ class _WSGIRefServer(ServerAdapter):
                     self.port,
                     handler,
                     server_class=self.CustomWSGIServer,
+                    handler_class=self.RequestHandler,
                     **self.options,
                 )
                 break
@@ -197,7 +214,6 @@ class _WSGIRefServer(ServerAdapter):
                 pre_configs.setValue("server_port", self.port)  # 写入记录
 
         logger.info(f"Listening on http://{self.host}:{self.port}")
-        print(f"Listening on http://{self.host}:{self.port}")
         CallFunc.now(QmlCallback, self.port)  # 在主线程中调用回调函数，告知实际端口号
         self.server.serve_forever(poll_interval=0.1)
 

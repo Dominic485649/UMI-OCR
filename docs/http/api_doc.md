@@ -6,6 +6,8 @@
 
 查询选项可用 `GET /api/doc/get_options?backendId=current`。上传时可将 `backendId` 作为与 `file`、`json` 并列的表单字段传入。`json` 仍为扁平的参数字典，不需要再包一层 `options`。
 
+`json` 可设置 `maxPages`（默认 2000）、`uploadMiB` 和 `downloadMiB`（默认各 2048）。上传与下载的服务端上限可在「全局设置 → 服务」的高级设置中分别调整。请求可在此范围内指定更小的额度。`pageList` 和连续页范围均按实际选择页数检查。
+
 <a id="/api/doc"></a>
 
 ---

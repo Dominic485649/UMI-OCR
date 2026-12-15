@@ -53,7 +53,8 @@ def runQml(engineAddImportPath, quitAfterMs=0, startupTrace=None, settingsPath="
     from PySide6.QtWidgets import QApplication
 
     from umi_about import UmiAbout, collectSystemInfo  # 项目信息
-    from umi_log import get_qt_message_handler, logger  # 日志
+    from umi_log import get_qt_message_handler, logger, initialize_logs
+    initialize_logs(settingsPath)
     from .utils import app_opengl  # 渲染器
     from .utils.portable_settings import PortableSettings
     from .utils.ui_unlock import get_ui_unlock_state
@@ -80,6 +81,9 @@ def runQml(engineAddImportPath, quitAfterMs=0, startupTrace=None, settingsPath="
     qtApp = QApplication(sys.argv)
     if startupTrace is not None:
         startupTrace.detail("qt-application", "end", outcome="ok")
+    log_maintenance = QTimer(qtApp)
+    log_maintenance.timeout.connect(logger.hourly.maintain)
+    log_maintenance.start(60 * 60 * 1000)
     qtApp.setQuitOnLastWindowClosed(False)
     qtApp.setApplicationName(UmiAbout["name"])
     qtApp.setOrganizationName(UmiAbout["authors"][0]["name"])
@@ -229,6 +233,7 @@ def runQml(engineAddImportPath, quitAfterMs=0, startupTrace=None, settingsPath="
         startupTrace.close()
     if res != 0:
         msg = f"Umi-OCR 异常退出。代码：{str(res)}\nUmi-OCR exited abnormally. Code: {str(res)}"
+        logger.critical(msg)
         os.MessageBox(msg)
     logger.info("QML引擎关闭")
 

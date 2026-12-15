@@ -45,6 +45,8 @@ def qt_files():
 
 def source():
     src = ROOT / 'UmiOCR-data'
+    # Refresh builds must also pick up the newly required extension.
+    copy(WHEELS/'imagecodecs/_jpegli.pyd', SITE/'imagecodecs/_jpegli.pyd')
     for name in ['py_src','qt_res','i18n']:
         shutil.copytree(src/name, DATA/name, dirs_exist_ok=True,
                         ignore=shutil.ignore_patterns('__pycache__','*.pyc','*.ts'))

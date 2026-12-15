@@ -106,11 +106,10 @@ def MessageBox(msg, type_="error"):
 
         ctypes.windll.user32.MessageBoxW(None, str(msg), str(info), 0)
     except Exception:
-        # GUI 发行版永不创建控制台窗口；保留相对路径诊断文件。
         try:
-            with open("startup_error.log", "a", encoding="utf-8") as stream:
-                stream.write(f"{info}: {msg}\n")
-        except OSError:
+            from py_src.imports.umi_log import logger
+            logger.error("%s %s", info, msg)
+        except Exception:
             pass
     return 0
 

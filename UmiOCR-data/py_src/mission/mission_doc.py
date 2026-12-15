@@ -1,4 +1,4 @@
-from ..utils.image_formats import DocumentFileBudgetError, check_document_file
+from ..utils.image_formats import DocumentFileBudgetError, MAX_DOCUMENT_FILE_BYTES, check_document_file
 from ..utils.runtime_i18n import tr
 # ===============================================
 # =============== 文档 - 任务管理器 ===============
@@ -85,7 +85,7 @@ class _MissionDocClass(Mission):
         import fitz
         # =============== 加载文档，获取文档操作对象 ===============
         try:
-            check_document_file(msnPath)
+            check_document_file(msnPath, msnInfo.get("documentInputBytes", MAX_DOCUMENT_FILE_BYTES))
             doc = fitz.open(msnPath)
         except DocumentFileBudgetError as exc:
             return f"[Error] {msnPath}：{exc}"

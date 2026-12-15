@@ -7,7 +7,8 @@ import tempfile
 import time
 
 from ..utils.image_decoder import ImageDecodeError, decode_document_image_pil, decode_image_pil
-from ..utils.image_formats import check_document_file
+from ..utils.image_formats import (MAX_DOCUMENT_FILE_BYTES, check_document_file,
+                                   check_document_frame, document_pixel_capacity)
 
 MAX_FILE_BYTES = 64 * 1024 * 1024
 MAX_IMAGE_PIXELS = 32_000_000
@@ -15,9 +16,9 @@ MAX_IMAGE_SIDE = 32_000
 MAX_PREPARED_BYTES = 128 * 1024 * 1024
 
 
-def check_source(source, *, single_frame=False):
+def check_source(source, *, single_frame=False, max_bytes=MAX_DOCUMENT_FILE_BYTES):
     if not single_frame:
-        check_document_file(source)
+        check_document_file(source, max_bytes)
     elif not 0 < Path(source).stat().st_size <= MAX_FILE_BYTES:
         raise ImageDecodeError("INPUT_FILE_BUDGET：输入须为非空且不超过 64 MiB。")
 
@@ -27,18 +28,18 @@ def check_size(width, height):
         raise ImageDecodeError("IMAGE_DECODE_BUDGET：图片超过 32000 单边或 3200 万像素预算。")
 
 
-def image_frame(source, index=0, *, single_frame=False):
+def image_frame(source, index=0, *, single_frame=False, max_bytes=MAX_DOCUMENT_FILE_BYTES):
     """返回独立 RGB 帧和帧数；TIFF 保留逐页，其他编码与图片 OCR 一样取首帧。"""
     from PIL import Image, ImageOps
     source = Path(source)
     if source.suffix.lower() in {".tif", ".tiff"}:
-        check_source(source, single_frame=single_frame)
+        check_source(source, single_frame=single_frame, max_bytes=max_bytes)
         with Image.open(source) as image:
             count = int(getattr(image, "n_frames", 1))
             if not 0 <= index < count:
                 raise ImageDecodeError("文档图片页号超出范围。")
             image.seek(index)
-            check_size(*image.size)
+            (check_size if single_frame else check_document_frame)(*image.size)
             oriented = ImageOps.exif_transpose(image)
             try:
                 rgba = oriented.convert("RGBA")
@@ -61,9 +62,11 @@ def image_frame(source, index=0, *, single_frame=False):
         raise ImageDecodeError("此图片仅提供首帧，页号须为 1。")
     if single_frame:
         check_source(source, single_frame=True)
-    decode = decode_image_pil if single_frame else decode_document_image_pil
-    image = decode(source, max_pixels=MAX_IMAGE_PIXELS, max_side=MAX_IMAGE_SIDE)
-    check_size(*image.size)
+        image = decode_image_pil(source, max_pixels=MAX_IMAGE_PIXELS, max_side=MAX_IMAGE_SIDE)
+        check_size(*image.size)
+    else:
+        image = decode_document_image_pil(source, max_pixels=document_pixel_capacity(),
+                                          max_side=None, max_bytes=max_bytes)
     return image, 1
 
 
@@ -81,9 +84,9 @@ class _BoundedWriter:
 
 
 @contextmanager
-def prepared_document_input(source, work_root, deadline, cancelled=None, *, single_frame=False):
+def prepared_document_input(source, work_root, deadline, cancelled=None, *, single_frame=False, max_bytes=MAX_DOCUMENT_FILE_BYTES):
     source = Path(source).resolve()
-    check_source(source, single_frame=single_frame)
+    check_source(source, single_frame=single_frame, max_bytes=max_bytes)
     def check_deadline():
         if cancelled and cancelled():
             raise ImageDecodeError("文档解析已取消。")
@@ -96,11 +99,11 @@ def prepared_document_input(source, work_root, deadline, cancelled=None, *, sing
     root = Path(tempfile.mkdtemp(prefix="document-input-", dir=work_root))
     target = root / "input.png"
     try:
-        image, _count = image_frame(source, single_frame=single_frame)
+        image, _count = image_frame(source, single_frame=single_frame, max_bytes=max_bytes)
         try:
             check_deadline()
             with target.open("xb") as stream:
-                image.save(_BoundedWriter(stream), format="PNG")
+                image.save(_BoundedWriter(stream) if single_frame else stream, format="PNG")
         finally:
             image.close()
         check_deadline()

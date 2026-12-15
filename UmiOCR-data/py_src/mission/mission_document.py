@@ -107,6 +107,8 @@ class __MissionDocumentClass(ManagedMission):
                 "code": 903,
                 "data": tr('[Error] document 后端返回了不符合契约的结果，缺少 code 字段。'),
             }
+        if isinstance(res["code"], int) and res["code"] >= 900 and res.get("errorType") != "CANCELLED":
+            logger.error("Document failed code=%s type=%s error=%s", res["code"], res.get("errorType"), str(res.get("data", ""))[:1000])
         res["path"] = msn.get("path", "")
         return res
 

@@ -27,8 +27,10 @@ def manifest(c):
     spec['provides' if c=='host' else 'requires']={'numpy':2,'opencv':5,'pillow':13,'spline36':1}
     if c=='host':
         spec['provides']['split_gpu']=1
+        spec['provides']['jpegli']=1
     elif c=='paddlevl':
         spec['requires']['split_gpu']=1
+        spec['requires']['jpegli']=1
         spec['gpu']={}
     return spec
 

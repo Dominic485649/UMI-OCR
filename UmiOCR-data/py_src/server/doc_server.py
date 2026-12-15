@@ -15,6 +15,7 @@ from typing import Dict
 from umi_log import logger
 from call_func import CallFunc
 from bottle import request, static_file, HTTPError
+from .document_limits import TRANSFER_DEFAULTS, copy_upload, transfers
 from .ocr_server import _apply_preset_options, get_ocr_options
 from ..ocr.output import output_factories
 from ..mission.mission_doc import MissionDOC, DocSuf
@@ -41,6 +42,9 @@ def get_doc_options(backend_id="current", local_options=None):
         "default": -1,
         "isInt": True,
     }
+    opts["maxPages"] = {"title": tr("最多处理页数"), "default": 2000, "min": 1, "isInt": True}
+    for name, value in TRANSFER_DEFAULTS.items():
+        opts[name] = {"title": name, "default": value, "min": 1, "isInt": True}
     opts["pageRangeStart"] = {
         "title": tr('OCR页数起始'),
         "toolTip": tr('OCR的页数范围起始。从1开始。'),
@@ -112,13 +116,15 @@ class _DocUnit:
             options = validate_options(options, definitions)
             page_range = [options["pageRangeStart"], options["pageRangeEnd"]]
             page_list = options["pageList"]
+            max_pages = options["maxPages"]
+            input_limit, self.download_limit = transfers(options)
             count = doc_info["page_count"]
-            if page_list and (len(page_list) > 500 or any(type(page) is not int or page < 1 or page > count for page in page_list)):
+            if page_list and (len(page_list) > max_pages or any(type(page) is not int or page < 1 or page > count for page in page_list)):
                 raise DocUnitError({"code": 204, "data": tr('页数列表无效或超过预算。')})
             start = page_range[0] if page_range[0] > 0 else count + page_range[0] + 1
             end = page_range[1] if page_range[1] > 0 else count + page_range[1] + 1
-            if not page_list and (start < 1 or end < start or end > count or end - start >= 500):
-                raise DocUnitError({"code": 204, "data": tr('页范围无效或一次超过 500 页。')})
+            if not page_list and (start < 1 or end < start or end > count or end - start >= max_pages):
+                raise DocUnitError({"code": 204, "data": tr('页范围无效或一次超过 {pages} 页。', pages=max_pages)})
             page_list = [page - 1 for page in page_list]
             password = options["password"]
             if not password and doc_info["is_encrypted"]:
@@ -144,7 +150,7 @@ class _DocUnit:
         self._mutex = QMutex()
         doc_argd = {key: value for key, value in options.items()
                     if key.startswith(("ocr.", "doc.", "tbpu."))}
-        msnInfo = {"_reserved_msnID": self.msnID, "onStart": self._onStart,
+        msnInfo = {"documentInputBytes": input_limit, "_reserved_msnID": self.msnID, "onStart": self._onStart,
                    "onGet": self._onGet, "onEnd": self._onEnd, "argd": doc_argd}
         if self._selection:
             msnInfo["ocrManager"] = self._selection.manager
@@ -290,6 +296,8 @@ class _DocUnit:
             except Exception as e:
                 return {"code": 207, "data": tr('无法打包zip：{e}', e=e)}
 
+        if os.path.getsize(os.path.join(self.dir_path, download_name)) > self.download_limit:
+            return {"code": 208, "data": tr("导出文件超过 HTTP 下载上限。")}
         # 组合下载地址
         url = f"{base_url}/api/doc/download/{self.dir_id}/{download_name}"
 
@@ -511,19 +519,9 @@ def init(UmiWeb):
         except Exception as e:
             return {"code": 105, "data": f"[Error] Failed to create dir_id: {e}"}
         try:
-            from .structured_document_server import MAX_UPLOAD_BYTES
-            size = 0
+            upload_limit, _ = transfers(options)
             with open(file_path, "xb") as stream:
-                while True:
-                    chunk = upload.file.read(1024 * 1024)
-                    if not chunk:
-                        break
-                    size += len(chunk)
-                    if size > MAX_UPLOAD_BYTES:
-                        raise ValueError(tr('上传文件超过大小预算。'))
-                    stream.write(chunk)
-            if not size:
-                raise ValueError(tr('上传文件为空。'))
+                copy_upload(upload.file, stream, upload_limit)
         except Exception as e:
             try:
                 shutil.rmtree(_safe_path(dir_path, UPLOAD_DIR))
@@ -617,6 +615,12 @@ def init(UmiWeb):
             within_task = False
         if not within_task or os.path.dirname(dir_path) != root:
             raise HTTPError(403, "[Error] Unauthorized path.")
+        with _DocUnitManager._lock:
+            unit = next((u for u in _DocUnitManager.doc_units.values() if u.dir_id == id), None)
+        if unit is None:
+            raise HTTPError(404, "No such job")
+        if os.path.isfile(path) and os.stat(path).st_size > unit.download_limit:
+            raise HTTPError(413, "Document download exceeds limit")
         return static_file(download_name, root=dir_path)
 
     # 清理任务

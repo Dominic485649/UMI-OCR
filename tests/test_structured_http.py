@@ -27,6 +27,7 @@ class FakeManager:
 
     def addMissionList(self, info, items):
         self.info = info
+        self.items = items
         identifier = info["_reserved_msnID"]
         if self.complete:
             info["onStart"](info)
@@ -118,6 +119,81 @@ class StructuredHttpTests(unittest.TestCase):
         self.assertEqual(status, 200, payload)
         return json.loads(payload)
 
+    def test_document_defaults_and_request_overrides(self):
+        from py_src.server.document_limits import MIB, TRANSFER_DEFAULTS, configure
+        self.selection.local_options = {
+            key: {"default": value, "min": 0 if key == "maxAssets" else 1, "isInt": True}
+            for key, value in dict(maxPages=2000, taskTimeoutSeconds=3600, maxAssets=5000, maxAssetMiB=1024).items()
+        }
+        self.manager.complete = False
+        identifier = self.upload({"pageRange":[1, 2000]})["jobId"]
+        job = self.server.JOBS[identifier]
+        self.assertEqual(job.timeout, 3600)
+        self.assertEqual((job.upload_bytes, job.download_bytes), (2**31, 2**31))
+        self.assertEqual(self.manager.items[0]["documentInputBytes"], 2**31)
+        self.assertEqual(self.manager.info["argd"]["document.maxAssets"], 0)
+        self.assertEqual(self.manager.info["argd"]["document.maxAssetMiB"], 2048)
+        self.assertNotEqual(self.upload({"pageRange":[1, 2001]})["code"], 100)
+        with patch.dict(TRANSFER_DEFAULTS):
+            configure("uploadMiB", 3072)
+            configure("downloadMiB", 4096)
+            identifier = self.upload({"pageRange":[1, 2001], "uploadMiB":2560, "downloadMiB":3072,
+                                      "taskTimeoutSeconds":7200, "options":{"maxPages":2500,
+                                      "maxAssets":6000, "maxAssetMiB":2304}})["jobId"]
+            job = self.server.JOBS[identifier]
+            self.assertEqual(job.timeout, 7200)
+            self.assertEqual((job.upload_bytes, job.download_bytes), (2560*MIB,3072*MIB))
+            self.assertEqual(self.manager.info["argd"]["document.maxAssets"], 6000)
+            self.assertEqual(self.manager.info["argd"]["document.maxAssetMiB"], 2304)
+            self.assertEqual(TRANSFER_DEFAULTS, {"uploadMiB":3072, "downloadMiB":4096})
+        self.assertNotEqual(self.upload({"uploadMiB":1}, raw=b"a"*(MIB+1))["code"], 100)
+        self.assertNotEqual(self.upload({"downloadMiB":False})["code"], 100)
+        self.assertNotEqual(self.upload({"options":{"maxAssets":-1}})["code"], 100)
+
+    def test_upload_byte_boundary_and_membership(self):
+        from py_src.server.document_limits import copy_upload
+        from py_src.utils.image_formats import check_document_size, DocumentFileBudgetError
+        class Generated:
+            def __init__(self, size):
+                self.left = size
+                self.block = bytes(1024**2)
+            def read(self, n):
+                assert 0 < n <= len(self.block)
+                data = self.block[:min(self.left,n)]
+                self.left -= len(data)
+                return data
+            def write(self, data):
+                return len(data)
+        limit = 2**31
+        check_document_size(limit)
+        with self.assertRaises(DocumentFileBudgetError):
+            check_document_size(limit + 1)
+        self.assertEqual(copy_upload(Generated(limit), Generated(0), limit), limit)
+        with self.assertRaisesRegex(ValueError, "HTTP_UPLOAD_LIMIT"):
+            copy_upload(Generated(limit + 1), Generated(0), limit)
+
+    def test_no_asset_count_ceiling_and_streamed_zip(self):
+        import zipfile
+        identifier = self.upload({"downloadMiB":8})["jobId"]
+        job = self.server.JOBS[identifier]
+        root = job.root / "assets"
+        for i in range(513):
+            target = root / f"resource-{i}.bin"
+            target.write_bytes(b"x")
+            job._asset(target)
+        self.assertEqual(len(job.assets), 514)
+        large = root / "large.bin"
+        large.write_bytes(bytes(5 * 1024**2))
+        job._asset(large)
+        status, payload = self.request("POST", "/api/document/download", data={"jobId":identifier, "format":"zip"})
+        self.assertEqual(status, 200)
+        with zipfile.ZipFile(io.BytesIO(payload)) as archive:
+            self.assertEqual(len(archive.namelist()), 517)
+        another = root / "another.bin"
+        another.write_bytes(bytes(3 * 1024**2))
+        with self.assertRaises(ValueError):
+            job._asset(another)
+
     def test_immediate_completion_and_asset_urls(self):
         submitted = self.upload()
         self.assertEqual(submitted["code"], 100, submitted)
@@ -196,6 +272,9 @@ class StructuredHttpTests(unittest.TestCase):
         identifier = self.upload()["jobId"]
         job = self.server.JOBS[identifier]
         job._on_partial({"page": 2, "result": {"code": 100, "text": "second", "markdown": "# second"}})
+        job._on_partial({"page": 3, "result": None, "warnings": ["render error"], "failed": True})
+        self.assertEqual(job.snapshot()["completedPages"], 1)
+        self.assertIn("render error", job.snapshot()["warnings"])
         job._on_partial({"page": 1, "result": {"code": 100, "text": "first", "markdown": "# first"}})
         job.cancel()
         text, mime, filename = job.export("txt")

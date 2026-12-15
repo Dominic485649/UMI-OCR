@@ -96,13 +96,13 @@ class DocPreviewConnector(QObject):
             CallFunc.now(self._deliverPreviewInfo, revision, dict(info))
             if page < 0 or page >= doc.page_count:
                 raise ValueError(f"页数 {page} 超出范围 0-{doc.page_count} 。")
-            from ..document.image_input import check_size
+            from ..utils.image_formats import check_document_frame
             pdf_page = doc[page]
             rect = pdf_page.rect
             width, height = abs(rect[2] - rect[0]), abs(rect[3] - rect[1])
             minimum = min(width, height)
             zoom = MinSize / max(minimum, 1) if minimum < MinSize else 1
-            check_size(math.ceil(width * zoom), math.ceil(height * zoom))
+            check_document_frame(math.ceil(width * zoom), math.ceil(height * zoom))
             matrix = fitz.Matrix(zoom, zoom) if zoom != 1 else fitz.Identity
             pixmap = pdf_page.get_pixmap(matrix=matrix)
             samples = pixmap.samples

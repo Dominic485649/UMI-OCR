@@ -2,7 +2,7 @@
 
 [HTTP 手册](README.md)　·　[普通文档 OCR](api_doc.md)　·　[模型配置](../MODEL_DOWNLOADS_VL18.md)
 
-本接口需要插件的 `document` 能力。本体 3.2.3 搭配 PaddleOCR-VL 插件 3.2.4 时，请先配置 VL 1.8 的主模型、视觉投影与 PP-DocLayoutV4。图形任务页可单独启用。只需逐页文字或普通可搜索 PDF 时可使用 [`/api/doc/*`](api_doc.md)。
+本接口需要插件的 `document` 能力。本体 3.2.4 搭配 PaddleOCR-VL 插件 3.2.5 时，请先配置 VL 1.8 的主模型、视觉投影与 PP-DocLayoutV4。图形任务页可单独启用。只需逐页文字或普通可搜索 PDF 时可使用 [`/api/doc/*`](api_doc.md)。
 
 `upload` 上传一次，带返回的 `jobId` 轮询 `result`。完成后用 `download` 下载，或在执行期间用 `cancel` 取消。查询成功与任务成功分别判断。
 
@@ -25,14 +25,34 @@
 {
   "backendId": "current",
   "options": {
-    "maxOutputTokens": 4096
+    "maxOutputTokens": 4096,
+    "maxPages": 2000,
+    "maxAssets": 0,
+    "maxAssetMiB": 2048
   },
   "pageRange": [1, 3],
-  "taskTimeoutSeconds": 1800
+  "uploadMiB": 2048,
+  "downloadMiB": 2048,
+  "taskTimeoutSeconds": 3600
 }
 ```
 
-`options` 只允许能力查询返回的局部参数，不接受程序路径、模型路径、端口、服务地址或任意导出路径。页范围从正整数开始，在推理前应用。任务时间预算是执行预算，不由进度事件无限续期；请求只能收紧插件允许的预算。
+`options` 只允许能力查询返回的局部参数，不接受程序路径、模型路径、端口、服务地址或任意导出路径。页范围从正整数开始，在推理前应用。任务时限从开始执行时计算，收到进度事件不会重置计时。
+
+### 单次任务的限制
+
+以下默认值适用于结构化 HTTP 任务，省略字段即可采用默认值。所有数值均为整数。`GET /api/document/get_options` 的 `options` 返回后端任务选项，`limits` 返回当前服务器的上传和下载额度。
+
+| 参数 | 默认值 | 含义 |
+| --- | ---: | --- |
+| `uploadMiB` | 2048 | 非空文件的最大体积，按实际字节数计算，表单封装另计 |
+| `downloadMiB` | 2048 | 任务资源合计和单次下载文件的大小上限，ZIP 包括文档内容和目录 |
+| `options.maxPages` | 2000 | 本次选中页数上限，`pageRange` 含起止页 |
+| `options.maxAssets` | 0 | 插图数量上限，0 表示不限张数 |
+| `options.maxAssetMiB` | 随下载额度 | 插图合计上限，有效值取该参数与下载额度中的较小值 |
+| `taskTimeoutSeconds` | 3600 | 任务执行秒数，优先于 `options.taskTimeoutSeconds` |
+
+在「全局设置 → 服务」的高级设置中可分别修改服务器的上传和下载额度。请求可以降低单次额度，不能超过服务器设置。1 MiB 为 1,048,576 字节。上述设置不会修改桌面端的文档解析参数。
 
 成功返回：
 
@@ -40,7 +60,7 @@
 {"code": 100, "data": "不透明任务ID", "jobId": "不透明任务ID"}
 ```
 
-不上传空文件。当前单文件预算为 64 MiB，一次页范围不超过 500 页。结构化接口每个执行任务先预留约 193 MiB，结束后按实际自有文件结算；单资源不超过 16 MiB，任务结果资源预算为 128 MiB，本进程该接口总体临时空间预算为 512 MiB。旧 `/api/doc/*` 不计入这项结构化接口账本。排队或空间不足时明确拒绝，不无限积累。
+服务按上传和下载额度预留任务空间，执行后按实际文件大小结算。任务数或临时空间不足时返回错误。请为上传文件、临时页面和下载归档留出磁盘空间。导出的插图使用 JPEGli Q95 编码。
 
 ## 状态、部分结果与取消
 

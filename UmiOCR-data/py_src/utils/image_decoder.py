@@ -3,7 +3,7 @@ import mmap
 import os
 from pathlib import Path
 
-from .image_formats import check_document_size
+from .image_formats import MAX_DOCUMENT_FILE_BYTES, check_document_size
 
 import cv2
 import numpy as np
@@ -61,12 +61,12 @@ def decode_image_pil(source, *, max_pixels=None, max_side=None):
     return Image.fromarray(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB), "RGB")
 
 
-def decode_document_image_pil(source, *, max_pixels, max_side):
+def decode_document_image_pil(source, *, max_pixels, max_side, max_bytes=MAX_DOCUMENT_FILE_BYTES):
     """限制已打开文档的映射长度，不在解码前复制整份编码数据。"""
     path = Path(source)
     with path.open("rb") as stream:
         size = os.fstat(stream.fileno()).st_size
-        check_document_size(size)
+        check_document_size(size, max_bytes)
         with mmap.mmap(stream.fileno(), size, access=mmap.ACCESS_READ) as data:
             bgr = _decode_buffer(data, path.suffix.lower(), max_pixels=max_pixels, max_side=max_side)
     return Image.fromarray(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB), "RGB")

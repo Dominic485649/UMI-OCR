@@ -237,6 +237,16 @@ Configs {
                     }
                 },
             },
+            "uploadMiB": {
+                "title": qsTr("HTTP 文档上传上限 (MiB)"), "advanced": true,
+                "isInt": true, "default": 2048, "min": 1, "max": 2147483647,
+                "onChanged": val=>{ globalConfigConn.setDocumentTransferLimit("uploadMiB", val) },
+            },
+            "downloadMiB": {
+                "title": qsTr("HTTP 文档下载上限 (MiB)"), "advanced": true,
+                "isInt": true, "default": 2048, "min": 1, "max": 2147483647,
+                "onChanged": val=>{ globalConfigConn.setDocumentTransferLimit("downloadMiB", val) },
+            },
             "port": {
                 "title": qsTr("端口"),
                 "isInt": true,
@@ -269,20 +279,11 @@ Configs {
                 "title": qsTr("保存的日志级别"),
                 "default": "ERROR",
                 "optionsList": [
-                    ["NONE", "Close"],
-                    ["DEBUG", "DEBUG"],
-                    ["INFO", "INFO"],
-                    ["WARNING", "WARNING"],
                     ["ERROR", "ERROR"],
-                    ["CRITICAL", "CRITICAL"],
+                    ["DEBUG", "DEBUG"],
                 ],
-                "onChanged": (val, old)=>{
-                    // 调整级别，如果修改失败则不动UI
-                    if(!globalConfigConn.change_save_log_level(val))
-                        return true
-                    if(val === "NONE")
-                        qmlapp.popup.simple(qsTr("已禁用日志文件保存"), "")
-                },
+                "toolTip": qsTr("按小时记录，保留 10 天。ERROR 只记录错误，合计最多 10 MB。DEBUG 记录完整诊断，合计最多 100 MB。"),
+                "onChanged": (val, old)=> !globalConfigConn.change_save_log_level(val),
             },
         },
 

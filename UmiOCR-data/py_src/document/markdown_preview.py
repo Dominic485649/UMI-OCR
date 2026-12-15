@@ -10,9 +10,7 @@ from hashlib import sha256
 from PySide6.QtCore import QObject, Property, QUrl, Slot
 
 MAX_DOCUMENT_BYTES = 16 * 1024 * 1024
-MAX_ASSET_BYTES = 16 * 1024 * 1024
 MAX_ASSETS_BYTES = 128 * 1024 * 1024
-MAX_ASSETS = 500
 CHUNK_SIZE = 6144
 TRANSFER_SIZE = 262144
 
@@ -96,7 +94,7 @@ def _index(markdown, records, spans, revision, root):
     if len(markdown.encode("utf-8")) > MAX_DOCUMENT_BYTES:
         return [], {}, "size"
     aliases, paths, chunks, sections = {}, {}, [], []
-    for i, record in enumerate(records[:MAX_ASSETS]):
+    for i, record in enumerate(records):
         if not isinstance(record, dict) or not record.get("path"):
             continue
         path = Path(str(record["path"])).absolute()
@@ -127,7 +125,7 @@ def _read_image(path, root, remaining, cached):
     try:
         if cached is None:
             path = _plain_file(path, root)
-            limit = min(remaining, MAX_ASSET_BYTES)
+            limit = remaining
             if path.stat().st_size > limit:
                 return None, ""
             with path.open("rb") as stream:
@@ -222,7 +220,7 @@ class MarkdownPreviewConnector(QObject):
             elif kind == "image" and key in self._paths and not self._job:
                 self._image = job
                 self._job = _pool().submit(_read_image, self._paths[key], self._asset_root,
-                                           MAX_ASSETS_BYTES - self._total, self._rasters.get(key))
+                                           MAX_ASSETS_BYTES, self._rasters.get(key))
             elif kind == "tile" and key in self._rasters and not self._job:
                 self._image = None
                 self._job = _pool().submit(_make_tile, self._rasters[key], job)
@@ -242,6 +240,9 @@ class MarkdownPreviewConnector(QObject):
         content, data = future.result()
         key = self._image["key"]
         if content and key not in self._rasters:
+            # Bound the live preview cache, never the number of illustrations in a book.
+            while self._rasters and self._total + len(content) > MAX_ASSETS_BYTES:
+                self._total -= len(self._rasters.pop(next(iter(self._rasters))))
             self._rasters[key] = content
             self._total += len(content)
         self._transfer = self._send("image", self._image, data)

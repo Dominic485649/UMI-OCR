@@ -3,9 +3,11 @@ from __future__ import annotations
 from ..utils.runtime_i18n import tr
 
 from copy import deepcopy
-import io
+import tempfile
+import logging
 import json
 import mimetypes
+import stat
 from pathlib import Path
 import re
 import shutil
@@ -20,14 +22,15 @@ from ..mission.backend_runtime import flatten_options
 from .backend_router import backend_options, select_backend, available_backends
 from .request_validation import validate_options, validate_page_range, validate_visual_budget
 from .request_budgets import ByteBudget
+from .document_limits import TRANSFER_DEFAULTS, MIB, copy_upload, number, transfers
+
+log = logging.getLogger("Umi-OCR.http")
 
 JOB_ROOT = Path("temp_doc") / "structured-http" / uuid4().hex
 MAX_JOBS = 64
-MAX_UPLOAD_BYTES = 64 * 1024 * 1024
-MAX_JOB_BYTES = 128 * 1024 * 1024
-MAX_RESERVED_JOB_BYTES = MAX_UPLOAD_BYTES + MAX_JOB_BYTES + 1024 * 1024
-MAX_TOTAL_BYTES = 512 * 1024 * 1024
-MAX_ASSET_BYTES = 16 * 1024 * 1024
+# Jobs account for both their input and generated assets. The previous 512 MiB
+# aggregate reservation could reject even the first 2 GiB request.
+MAX_TOTAL_BYTES = MAX_JOBS * (4 * 1024**3 + 1024**2)
 RETENTION_SECONDS = 3 * 3600
 from ..utils.image_formats import DOCUMENT_SUFFIXES
 
@@ -41,7 +44,11 @@ BUDGET = ByteBudget(MAX_TOTAL_BYTES)
 def _safe_path(path, root=None):
     path = Path(path).absolute()
     for parent in (path, *path.parents):
-        if parent.exists() and (parent.is_symlink() or parent.is_junction()):
+        try:
+            info = parent.lstat()
+        except FileNotFoundError:
+            continue
+        if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400:
             raise ValueError(tr('任务路径不能包含链接或 junction。'))
     resolved = path.resolve()
     if root is not None and not resolved.is_relative_to(Path(root).resolve()):
@@ -61,6 +68,7 @@ def _input_name(raw_name, suffix):
 
 
 def _error(message, code=804):
+    log.error("HTTP document error code=%s message=%s", code, message)
     return {"code": code, "data": str(message)}
 
 
@@ -72,7 +80,7 @@ def _payload():
 
 
 class DocumentJob:
-    def __init__(self, identifier, root, source, selected, options, page_range, timeout):
+    def __init__(self, identifier, root, source, selected, options, page_range, timeout, upload_bytes, download_bytes, reservation):
         self.identifier, self.root, self.source = identifier, root, source
         self.selected, self.options = selected, options
         self.page_range, self.timeout = page_range, timeout
@@ -84,7 +92,10 @@ class DocumentJob:
         self.warnings = []
         self.created_at = self.updated_at = time.time()
         self.bytes = source.stat().st_size
-        self.reserved_bytes = MAX_RESERVED_JOB_BYTES
+        self.upload_bytes = upload_bytes
+        self.download_bytes = download_bytes
+        self.reserved_bytes = reservation
+        self.asset_bytes = 0
         self.cancel_requested = False
         self.readers = 0
         self.lock = threading.RLock()
@@ -94,7 +105,7 @@ class DocumentJob:
                 "argd": {"document." + key: value for key, value in self.options.items()},
                 "onStart": self._on_start, "onGet": self._on_get, "onEnd": self._on_end,
                 "onProgress": self._on_progress, "onPartial": self._on_partial}
-        item = {"path": str(self.source), "taskTimeoutSeconds": self.timeout,
+        item = {"documentInputBytes": self.upload_bytes, "path": str(self.source), "taskTimeoutSeconds": self.timeout,
                 "assetOutputRoot": str(self.root / "assets")}
         if self.page_range:
             item["pageRange"] = self.page_range
@@ -117,21 +128,26 @@ class DocumentJob:
             self.updated_at = time.time()
 
     def _asset(self, raw_path):
+        # A page, its summary and the final result may all refer to one resource.
+        # Only reuse its ID here. Reads revalidate the path against the job root.
+        if raw_path in self._asset_paths:
+            return self._asset_paths[raw_path]
         path = _safe_path(raw_path, self.root / "assets")
         if not path.is_file():
             raise ValueError(tr('结果资源不是普通文件。'))
         size = path.stat().st_size
-        if size > MAX_ASSET_BYTES:
+        if size > self.download_bytes:
             raise ValueError(tr('单个结果资源超过大小限制。'))
         key = str(path)
         if key in self._asset_paths:
             return self._asset_paths[key]
-        if len(self.assets) >= 512 or self.bytes + size > MAX_JOB_BYTES:
+        if self.asset_bytes + size > self.download_bytes:
             raise ValueError(tr('任务结果资源超过预算。'))
         identifier = uuid4().hex
         self.assets[identifier] = path
         self._asset_paths[key] = identifier
         self.bytes += size
+        self.asset_bytes += size
         return identifier
 
     def _sanitize(self, raw):
@@ -165,9 +181,14 @@ class DocumentJob:
             if isinstance(node, list):
                 return [clean(child) for child in node]
             if isinstance(node, str):
-                for old, new in replacements.items():
-                    node = node.replace(old, new)
-                return re.sub(r"file://[^\s\"'<>\)]+", "", node)
+                if node in replacements:
+                    return replacements[node]
+                if "file:" in node:
+                    node = re.sub(r"file://[^\s\"'<>\)]+", lambda m: replacements.get(m[0], ""), node)
+                if str(self.root) in node:
+                    for old, new in replacements.items():
+                        node = node.replace(old, new)
+                return node
             return node
         return clean(value)
 
@@ -176,7 +197,9 @@ class DocumentJob:
             return
         with self.lock:
             page = event["page"]
-            self.pages[page] = self._sanitize(event.get("result", {}))
+            result = event.get("result")
+            if isinstance(result, dict) and not event.get("failed"):
+                self.pages[page] = self._sanitize(result)
             self.warnings.extend(str(item) for item in event.get("warnings", []))
             if event.get("failed"):
                 self.warnings.append(tr('第 {page} 页未完整处理。', page=page))
@@ -214,10 +237,17 @@ class DocumentJob:
         # 执行时预留输入及输出上限，结束后按实际自有文件占用结算。
         try:
             actual = 0
-            for path in self.root.rglob("*"):
-                _safe_path(path, self.root)
-                if path.is_file():
-                    actual += path.stat().st_size
+            # Walk each directory once, excluding all reparse points.
+            pending = [_safe_path(self.root, JOB_ROOT)]
+            while pending:
+                for path in pending.pop().iterdir():
+                    info = path.lstat()
+                    if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400:
+                        raise ValueError(tr('任务路径不能包含链接或 junction。'))
+                    if stat.S_ISDIR(info.st_mode):
+                        pending.append(path)
+                    elif stat.S_ISREG(info.st_mode):
+                        actual += info.st_size
             if actual > self.reserved_bytes:
                 self.warnings.append(tr('任务文件超过已预留空间预算。'))
                 return
@@ -250,7 +280,7 @@ class DocumentJob:
         with self.lock:
             if self.state not in TERMINAL:
                 raise ValueError(tr('任务尚未结束，请先读取部分结果或等待完成。'))
-            pages = [deepcopy(value) for _, value in sorted(self.pages.items())]
+            pages = [] if self.state == "succeeded" else [deepcopy(value) for _, value in sorted(self.pages.items())]
             result = deepcopy(self.result or {})
             if self.state != "succeeded":
                 result["partial"] = True
@@ -266,28 +296,41 @@ class DocumentJob:
                 return json.dumps(result, ensure_ascii=False, indent=2).encode("utf-8"), "application/json", "document.json"
             if kind != "zip":
                 raise ValueError(tr('format 必须为 txt、md、json 或 zip。'))
-            stream = io.BytesIO()
+            stream = tempfile.SpooledTemporaryFile(max_size=4 * MIB, dir=self.root)
             def relative_assets(node):
                 if isinstance(node, dict):
                     return {key: relative_assets(value) for key, value in node.items()}
                 if isinstance(node, list):
                     return [relative_assets(value) for value in node]
-                if isinstance(node, str):
-                    for asset_id, path in self.assets.items():
-                        node = node.replace(f"/api/document/assets/{self.identifier}/{asset_id}",
-                                            f"assets/{asset_id}{path.suffix.lower()}")
+                if isinstance(node, str) and "/api/document/assets/" in node:
+                    def local(match):
+                        identifier = match[1]
+                        path = self.assets.get(identifier)
+                        return f"assets/{identifier}{path.suffix.lower()}" if path else match[0]
+                    node = re.sub(f"/api/document/assets/{self.identifier}/([a-f0-9]{{32}})", local, node)
                 return node
             markdown = relative_assets(markdown)
             result = relative_assets(result)
-            with zipfile.ZipFile(stream, "w", zipfile.ZIP_DEFLATED) as archive:
-                archive.writestr("document.md", markdown)
-                archive.writestr("document.json", json.dumps(result, ensure_ascii=False, indent=2))
-                for asset_id, path in self.assets.items():
-                    source = _safe_path(path, self.root / "assets")
-                    archive.write(source, f"assets/{asset_id}{source.suffix.lower()}")
-            data = stream.getvalue()
-            if len(data) > MAX_JOB_BYTES:
-                raise ValueError(tr('导出文件超过任务预算。'))
+            try:
+                with zipfile.ZipFile(stream, "w", zipfile.ZIP_DEFLATED) as archive:
+                    archive.writestr("document.md", markdown)
+                    archive.writestr("document.json", json.dumps(result, ensure_ascii=False, indent=2))
+                    for asset_id, path in self.assets.items():
+                        source = _safe_path(path, self.root / "assets")
+                        archive.write(source, f"assets/{asset_id}{source.suffix.lower()}", zipfile.ZIP_STORED)
+                        if stream.tell() > self.download_bytes:
+                            raise ValueError(tr('导出文件超过任务预算。'))
+                length = stream.tell()
+                if length > self.download_bytes:
+                    raise ValueError(tr('导出文件超过任务预算。'))
+                if length > 4 * MIB:
+                    return stream, "application/zip", "document.zip"
+                stream.seek(0)
+                data = stream.read()
+            except BaseException:
+                stream.close()
+                raise
+            stream.close()
             return data, "application/zip", "document.zip"
 
 
@@ -326,8 +369,14 @@ def init(app):
     def options():
         try:
             backend = request.query.get("backendId", "current")
+            options = flatten_options(backend_options("document", backend))
+            limits = TRANSFER_DEFAULTS.copy()
+            if "maxAssets" in options:
+                options["maxAssets"] = {**options["maxAssets"], "default": 0}
+            if "maxAssetMiB" in options:
+                options["maxAssetMiB"] = {**options["maxAssetMiB"], "default": limits["downloadMiB"]}
             return {"code": 100, "backends": available_backends("document"),
-                    "options": flatten_options(backend_options("document", backend))}
+                    "options": options, "limits": limits}
         except ValueError as exc:
             return _error(exc)
 
@@ -345,23 +394,33 @@ def init(app):
             if suffix not in SUFFIXES:
                 raise ValueError(tr('不支持该文档格式。'))
             data = json.loads(request.forms.get("json") or "{}")
-            if not isinstance(data, dict) or set(data) - {"backendId", "options", "pageRange", "taskTimeoutSeconds"}:
+            if not isinstance(data, dict) or set(data) - {"backendId", "options", "pageRange", "taskTimeoutSeconds", "uploadMiB", "downloadMiB"}:
                 raise ValueError(tr('上传参数必须是受支持的 JSON 对象。'))
             backend = data.get("backendId", "current")
             selected = select_backend("document", backend, isolated=True)
             schema = selected.local_options if selected.local_options is not None else backend_options("document", selected.backend_id)
             definitions = flatten_options(schema)
-            parameters = validate_options(data.get("options", {}), definitions)
-            pages = validate_page_range(data.get("pageRange"))
-            timeout = data.get("taskTimeoutSeconds", 1800)
-            if type(timeout) is not int or not 1 <= timeout <= 1800:
-                raise ValueError(tr('taskTimeoutSeconds 必须为 1 到 1800 的整数。'))
+            requested = data.get("options", {})
+            parameters = validate_options(requested, definitions)
+            upload_bytes, download_bytes = transfers(data)
+            # HTTP resources have a byte ceiling, no default item count.
+            if "maxAssets" in definitions and "maxAssets" not in requested:
+                parameters["maxAssets"] = 0
+            if "maxAssetMiB" in definitions:
+                parameters["maxAssetMiB"] = min(
+                    download_bytes // MIB, requested.get("maxAssetMiB", download_bytes // MIB))
+            pages = validate_page_range(data.get("pageRange"), parameters.get("maxPages", 2000))
+            timeout = number("taskTimeoutSeconds", data.get("taskTimeoutSeconds",
+                              parameters.get("taskTimeoutSeconds", 3600)))
+            if "taskTimeoutSeconds" in definitions:
+                parameters["taskTimeoutSeconds"] = timeout
             validate_visual_budget(selected.backend_id, selected.config, parameters.get("maxOutputTokens", 4096))
             with LOCK:
                 if len(JOBS) >= MAX_JOBS:
                     raise ValueError(tr('HTTP 文档任务或临时空间预算已满。'))
-                BUDGET.take(MAX_RESERVED_JOB_BYTES)
-                reservation = MAX_RESERVED_JOB_BYTES
+                requested_bytes = upload_bytes + download_bytes + MIB
+                BUDGET.take(requested_bytes)
+                reservation = requested_bytes
                 identifier = uuid4().hex
                 root = _safe_path(JOB_ROOT / identifier, JOB_ROOT)
                 from ..document.projects import new_job
@@ -370,19 +429,12 @@ def init(app):
                 (root / ".http-document-job").write_text(identifier, encoding="ascii")
                 (root / "assets").mkdir()
                 source = _safe_path(root / _input_name(item.raw_filename, suffix), root)
-                size = 0
-                with source.open("xb") as stream:
-                    while True:
-                        chunk = item.file.read(1024 * 1024)
-                        if not chunk:
-                            break
-                        size += len(chunk)
-                        if size > MAX_UPLOAD_BYTES:
-                            raise ValueError(tr('上传文件超过大小预算。'))
-                        stream.write(chunk)
-                if not size:
-                    raise ValueError(tr('上传文件为空。'))
-                job = DocumentJob(identifier, root, source, selected, parameters, pages, timeout)
+            # Slow file copies must not block status queries, cancellation or cleanup.
+            with source.open("xb") as stream:
+                size = copy_upload(item.file, stream, upload_bytes)
+            job = DocumentJob(identifier, root, source, selected, parameters, pages, timeout, upload_bytes, download_bytes, reservation)
+            log.debug("HTTP document upload job=%s size=%d downloadLimit=%d timeout=%d", identifier, size, download_bytes, timeout)
+            with LOCK:
                 JOBS[identifier] = job
                 reservation = 0  # 预算所有权已交给 job，结束或回收时结算。
             result = job.start()
@@ -432,9 +484,18 @@ def init(app):
             data = _payload()
             job = _lookup(data.get("jobId", data.get("id")))
             payload, content_type, name = job.export(data.get("format", "zip"))
-            return HTTPResponse(payload, headers={"Content-Type": content_type,
+            if isinstance(payload, bytes):
+                size = len(payload)
+            else:
+                size = payload.tell()
+                payload.seek(0)
+            if size > job.download_bytes:
+                if not isinstance(payload, bytes):
+                    payload.close()
+                raise ValueError(tr('导出文件超过任务预算。'))
+            return HTTPResponse(payload, headers={"Content-Type": content_type, "Content-Length": str(size),
                                 "Content-Disposition": f'attachment; filename="{name}"'})
-        except ValueError as exc:
+        except (ValueError, OSError, zipfile.LargeZipFile) as exc:
             return _error(exc)
 
     @app.route("/api/document/assets/<job_id>/<asset_id>")
@@ -446,13 +507,14 @@ def init(app):
                 if path is None:
                     raise ValueError(tr('资源不存在。'))
                 source = _safe_path(path, job.root / "assets")
-                if source.stat().st_size > MAX_ASSET_BYTES:
+                size = source.stat().st_size
+                if size > job.download_bytes:
                     raise ValueError(tr('资源超过大小预算。'))
-                payload = source.read_bytes()
+                payload = source.open("rb")
                 job.updated_at = time.time()
             content_type = mimetypes.guess_type(source.name)[0] or "application/octet-stream"
             if content_type not in {"image/png", "image/jpeg", "image/webp", "image/bmp", "image/gif"}:
                 content_type = "application/octet-stream"
-            return HTTPResponse(payload, headers={"Content-Type": content_type, "X-Content-Type-Options": "nosniff"})
+            return HTTPResponse(payload, headers={"Content-Type": content_type, "Content-Length": str(size), "X-Content-Type-Options": "nosniff"})
         except (ValueError, OSError) as exc:
             return HTTPResponse(str(exc), status=404)

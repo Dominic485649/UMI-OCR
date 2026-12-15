@@ -44,6 +44,11 @@ class GlobalConfigsConnector(QObject):
     def setOpengl(self, opt):
         app_opengl.setOpengl(opt)
 
+    @Slot(str, int)
+    def setDocumentTransferLimit(self, key, value):
+        from ..server.document_limits import configure
+        configure(key, value)
+
     # 修改日志级别，成功返回T
     @Slot(str, result=bool)
     def change_save_log_level(self, levelname):
